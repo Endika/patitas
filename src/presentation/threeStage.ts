@@ -62,40 +62,38 @@ import {
 import { createMessLayer, placeAccident } from '@/engine/room/messes'
 import { createSelectRing, syncRing } from '@/engine/room/selectRing'
 import { createRoomScene, keepInPlay, syncBallMesh, type RoomScene } from '@/engine/room/scene'
+import {
+  awayLong,
+  bathCounts,
+  bathStep,
+  brushEarns,
+  careMode,
+  comeSpot,
+  fetchBusy,
+  hundredths,
+  noticeFor,
+  roomFor,
+  sameStatus,
+  stroking,
+  treatHappiness,
+  treatTeaches,
+  trickDoubt,
+} from './threeStage-logic'
 import { HINTS, hintText, NIGHT_HINT } from './hints'
 import { needsBeat } from './needsBeat'
 import {
   NO_3D,
-  type BathStep,
   type CareMode,
   type PuppyNeeds,
   type RoomStage,
   type StageStatus,
 } from './roomStage'
 
-/** Hidden this long at night, milliseconds, the puppies are found asleep in their beds. */
-const ASLEEP_AWAY = 10 * 60_000
 /** Seconds «¡Limpio!» stays up after a mess is cleaned. */
 const CLEANED_TIME = 1.2
-/** Called by sounds, a puppy comes this far in front of the room's middle; two this far apart. */
-const COME_NEAR = 0.35,
-  COME_APART = 0.3
-/** Seconds a trick it has yet to learn takes to come, after a puzzled look. */
-const TRICK_DOUBT = 1.2
-/** Seconds after a trick a treat still teaches it. */
-const TREAT_AFTER = 6
-/** Happiness a treat brings at once. */
-const TREAT_JOY = 0.15
-/** Shine a brushing must add to earn coins. */
-const BRUSHED_SHINE = 0.2
-
-const hundredths = (x: number) => Math.round(x * 100) / 100
 
 const modeOf = (v: PuppyView): CareMode | null =>
-  v.bath.phase !== 'off' ? 'bath' : v.brush.on ? 'brush' : weighing(v.routine) ? 'weigh' : null
-
-const bathStep = (v: PuppyView): BathStep | null =>
-  v.bath.phase === 'off' ? null : v.bath.phase === 'scrub' ? 'scrub' : 'rinsed'
+  careMode(v.bath.phase, v.brush.on, weighing(v.routine))
 
 const asleep = (v: PuppyView) => v.routine.routine === 'sleeping'
 
@@ -111,7 +109,7 @@ const needsOf = (v: PuppyView): PuppyNeeds => ({
   wet: hundredths(v.care.wet),
   shine: hundredths(v.care.shine),
   mode: modeOf(v),
-  bath: bathStep(v),
+  bath: bathStep(v.bath.phase),
   dryer: v.bath.dryer,
   health: health(v.care, v.breed),
   asleep: asleep(v),
@@ -119,16 +117,11 @@ const needsOf = (v: PuppyView): PuppyNeeds => ({
   weightStatus: v.weighed?.status ?? null,
 })
 
-const sameNeeds = (a: PuppyNeeds[], b: PuppyNeeds[]) =>
-  a === b ||
-  (a.length === b.length &&
-    a.every((n, i) => (Object.keys(n) as (keyof PuppyNeeds)[]).every((k) => n[k] === b[i]![k])))
-
 /** What the care bar follows is as `told`. */
 const sameBar = (told: PuppyNeeds, v: PuppyView) =>
   told.id === v.puppy.id &&
   told.mode === modeOf(v) &&
-  told.bath === bathStep(v) &&
+  told.bath === bathStep(v.bath.phase) &&
   told.dryer === v.bath.dryer &&
   told.asleep === asleep(v) &&
   !told.reading === !v.weighed
@@ -140,16 +133,7 @@ function statusHub(initial: StageStatus) {
     get: () => status,
     set(next: Partial<StageStatus>) {
       const merged = { ...status, ...next }
-      if (
-        merged.hint === status.hint &&
-        merged.notice === status.notice &&
-        merged.cleaned === status.cleaned &&
-        merged.touched?.count === status.touched?.count &&
-        merged.ball.inHand === status.ball.inHand &&
-        merged.ball.disabled === status.ball.disabled &&
-        sameNeeds(merged.needs, status.needs)
-      )
-        return
+      if (sameStatus(status, merged)) return
       status = merged
       for (const l of listeners) l(status)
     },
@@ -300,7 +284,7 @@ export function createThreeStage(
       v.place = i
       return [v]
     })
-    const refurnished = room.furnish(wanted.length > 1 ? 2 : 1)
+    const refurnished = room.furnish(roomFor(wanted.length))
     if (refurnished) room.furniture?.setDecor(decor)
     if (refurnished) for (const v of views) forgetRoute(v.routine, v.motion)
     placesWere = placesNow()
@@ -313,7 +297,7 @@ export function createThreeStage(
     if (disposed) return
     const spots = room.furniture?.spots
     const beds = spots && isNight(clock()) ? bedSlots(spots) : null
-    const places = beds ?? startPlaces(room.cam, spots ?? null, wanted.length > 1 ? 2 : 1)
+    const places = beds ?? startPlaces(room.cam, spots ?? null, roomFor(wanted.length))
     let added = false
     wanted.forEach((p, i) => {
       if (mounted.has(p.id)) return
@@ -334,16 +318,14 @@ export function createThreeStage(
     showNotice()
   }
 
-  const names = (ps: Puppy[]) => ps.map((p) => p.name).join(' y ')
   const showNotice = () => {
     const lost = wanted.filter((p) => failed.has(p.id) && !mounted.has(p.id))
     const waiting = wanted.filter((p) => !failed.has(p.id) && !mounted.has(p.id))
     hub.set({
-      notice: lost.length
-        ? `No se pudo preparar a ${names(lost)}.`
-        : waiting.length
-          ? `Preparando a ${names(waiting)}…`
-          : null,
+      notice: noticeFor(
+        lost.map((p) => p.name),
+        waiting.map((p) => p.name),
+      ),
     })
   }
 
@@ -466,7 +448,7 @@ export function createThreeStage(
       return
     }
     const s = v.behaviour
-    const zone = v === petView && now() - s.petLast < 0.35 ? s.zone : null
+    const zone = v === petView && stroking(s.petLast, now()) ? s.zone : null
     hintNow = pickHint(hintNow, {
       fetch: v.fetch,
       motion: v.motion,
@@ -481,7 +463,7 @@ export function createThreeStage(
       hint: night ? NIGHT_HINT : hintText(hintNow, v.puppy.name),
       ball: {
         inHand: ball.state === 'hand',
-        disabled: v.fetch.task !== 'free' && v.fetch.task !== 'wait',
+        disabled: fetchBusy(v.fetch.task),
       },
     })
   })
@@ -526,7 +508,7 @@ export function createThreeStage(
     placeAccidents(count) {
       if (!room.furniture) return undefined
       const there = [...incoming.values(), ...views.map((v) => v.care)].flatMap((c) => c.messes)
-      const puppies = count > 1 ? 2 : 1
+      const puppies = roomFor(count)
       // The room as it stands, when it is laid out for as many
       const spots =
         room.furniture.puppies === puppies ? room.furniture.spots : computeSpots(room.cam, puppies)
@@ -534,7 +516,7 @@ export function createThreeStage(
     },
     resume(cares, away) {
       const spots = room.furniture?.spots
-      const beds = spots && away >= ASLEEP_AWAY && isNight(clock()) ? bedSlots(spots) : null
+      const beds = spots && awayLong(away) && isNight(clock()) ? bedSlots(spots) : null
       for (const [id, care] of cares) {
         if (incoming.has(id)) incoming.set(id, care)
         const v = mounted.get(id)
@@ -566,7 +548,7 @@ export function createThreeStage(
     trick(index, pose) {
       const v = views[index]
       if (!v) return
-      const doubt = TRICK_DOUBT * (1 - knows(v.puppy, pose))
+      const doubt = trickDoubt(knows(v.puppy, pose))
       if (doubt <= 0) return doTrick(v, pose)
       if (!asleep(v)) puzzle(v.behaviour)
       asked.set(v, { pose, left: doubt })
@@ -575,12 +557,12 @@ export function createThreeStage(
       const v = views[index]
       if (!v || asleep(v) || v.routine.held) return null
       v.care = eatTreat(v.care, v.breed)
-      v.behaviour.happy = Math.min(1, v.behaviour.happy + TREAT_JOY)
+      v.behaviour.happy = treatHappiness(v.behaviour.happy)
       v.behaviour.perk = 1
       const at = headWorld(v)
       for (let n = 0; n < 2; n++) room.emitHeart(at)
       const last = lastTrick.get(v)
-      if (!last || now() - last.at > TREAT_AFTER) return { taught: null }
+      if (!last || !treatTeaches(last.at, now())) return { taught: null }
       lastTrick.delete(v)
       v.puppy = teach(v.puppy, last.pose)
       return { taught: last.pose }
@@ -602,7 +584,7 @@ export function createThreeStage(
       const v = views[index]
       if (!v || inBath() || brushed()) return
       if (ball.state === 'hand') putBallAway(views, ball)
-      if (v.fetch.task !== 'free' && v.fetch.task !== 'wait') dropFetch(v, ball)
+      if (fetchBusy(v.fetch.task)) dropFetch(v, ball)
       bathe(v)
     },
     rinse() {
@@ -617,7 +599,7 @@ export function createThreeStage(
       const v = inBath()
       if (!v) return
       // Only a bath taken as far as the rinse counts
-      if (v.bath.phase !== 'scrub') did('bath')
+      if (bathCounts(v.bath.phase)) did('bath')
       finishBath(v)
     },
     brush(index) {
@@ -629,7 +611,7 @@ export function createThreeStage(
     endBrush() {
       const v = brushed()
       if (!v) return
-      if (v.care.shine - shineWas >= BRUSHED_SHINE) did('brush')
+      if (brushEarns(v.care.shine, shineWas)) did('brush')
       stopBrushing(v)
     },
     weigh(index) {
@@ -646,13 +628,8 @@ export function createThreeStage(
       const { fx, fz } = playAxes(room.cam)
       coming.forEach((v, i) => {
         // Two come side by side rather than to the same spot
-        const side = coming.length > 1 ? (i ? COME_APART : -COME_APART) : 0
-        comeHopping(
-          v,
-          room.cam.target.x - fx * COME_NEAR - fz * side,
-          room.cam.target.z - fz * COME_NEAR + fx * side,
-          mood(v),
-        )
+        const spot = comeSpot(room.cam.target, { fx, fz }, i, coming.length)
+        comeHopping(v, spot.x, spot.z, mood(v))
       })
     },
     toMud() {
