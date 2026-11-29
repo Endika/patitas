@@ -18,8 +18,18 @@ const times = (wallet: Wallet, deed: Deed, n: number, now: number) => {
 }
 
 describe('wallet', () => {
+  it('names the local day with two digits for the month and the day', () => {
+    expect(createWallet(new Date(2026, 0, 5, 10).getTime()).day).toBe('2026-01-05')
+    expect(createWallet(new Date(2026, 10, 25, 10).getTime()).day).toBe('2026-11-25')
+  })
+
+  it('earns nothing, and keeps the wallet as it is, when the deed has paid out', () => {
+    const done = times(createWallet(at(24, 8)), 'trick', PAY.trick.times, at(24, 9))
+    expect(earn(done, 'trick', at(24, 10))).toEqual({ wallet: done, gained: 0 })
+  })
+
   it('starts with a little to spend', () => {
-    expect(createWallet(at(24, 10)).coins).toBe(START_COINS)
+    expect(createWallet(at(24, 10))).toMatchObject({ coins: START_COINS, toy: 'ball', owned: [] })
   })
 
   it('pays each deed its coins, as many times a day as it may', () => {

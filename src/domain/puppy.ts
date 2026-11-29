@@ -42,6 +42,7 @@ export class InvalidPuppyName extends Error {
   }
 }
 
+// Stryker disable next-line ObjectLiteral: grapheme is the segmenter's default granularity
 const segmenter = new Intl.Segmenter('es', { granularity: 'grapheme' })
 
 const countGraphemes = (text: string): number => {

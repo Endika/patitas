@@ -15,6 +15,9 @@ describe('room', () => {
 
   it('throws RoomFull when two are already inside', () => {
     expect(() => enterRoom({ inRoom: ['a', 'b'] }, 'c')).toThrow(RoomFull)
+    expect(() => enterRoom({ inRoom: ['a', 'b'] }, 'c')).toThrow(
+      expect.objectContaining({ name: 'RoomFull', message: 'The room only fits 2 puppies' }),
+    )
   })
 
   it('returns the same room when the puppy is already in', () => {

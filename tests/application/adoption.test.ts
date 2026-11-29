@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { adoptPuppy } from '../../src/application/adoption'
 import { BREEDS } from '../../src/domain/breeds'
 import { createCare } from '../../src/domain/care'
@@ -17,6 +17,16 @@ describe('adoptPuppy', () => {
     expect([a.entered, b.entered, c.entered]).toEqual([true, true, false])
     expect(await storage.listPuppies()).toEqual([a.puppy, b.puppy, c.puppy])
     expect(await storage.loadRoom()).toEqual({ inRoom: [a.puppy.id, b.puppy.id] })
+  })
+
+  it('does not hide a failure to save the room', async () => {
+    const storage = {
+      ...createMemoryStorage(),
+      saveRoom: vi.fn().mockRejectedValue(new Error('disk')),
+    }
+    await expect(
+      adoptPuppy(storage, { name: 'Kira', breedId: 'beagle' }, { now: () => 1, random: () => 0.5 }),
+    ).rejects.toThrow('disk')
   })
 
   it('saves the initial care stamped with the adoption time', async () => {

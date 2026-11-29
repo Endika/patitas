@@ -33,6 +33,12 @@ describe('createPuppy', () => {
   it('rejects empty and blank names', () => {
     expect(() => make('')).toThrow(InvalidPuppyName)
     expect(() => make('   ')).toThrow(InvalidPuppyName)
+    expect(() => make('')).toThrow(
+      expect.objectContaining({
+        name: 'InvalidPuppyName',
+        message: 'Puppy name must have 1 to 20 characters',
+      }),
+    )
   })
 
   it('varies the breed persona by +-0.15 and clamps it', () => {
@@ -73,16 +79,21 @@ describe('withPersonaDefaults', () => {
     expect(Math.abs(a.persona.bath - 0.5)).toBeLessThanOrEqual(0.15)
     expect(Math.abs(a.persona.social - 0.85)).toBeLessThanOrEqual(0.15)
     expect(a.persona.energy).toBe(1)
+    expect(a.persona.bath).toBeCloseTo(0.3643146, 5)
+    expect(a.persona.social).toBeCloseTo(0.7585532, 5)
     const others = ['b', 'c', 'd', 'e'].map((id) => withPersonaDefaults(older(id)).persona.bath)
     expect(new Set([a.persona.bath, ...others]).size).toBeGreaterThan(1)
   })
 
-  it('fills in only the one that is missing', () => {
-    const puppy = make('Luna')
-    const { social: _social, ...persona } = puppy.persona
+  it.each([
+    ['bath', 0.3643146],
+    ['social', 0.7585532],
+  ] as const)('fills in only %s when it is the one missing', (missing, derived) => {
+    const puppy = { ...make('Luna'), id: 'a' }
+    const { [missing]: _missing, ...persona } = puppy.persona
     const filled = withPersonaDefaults({ ...puppy, persona: persona as Persona })
-    expect(filled.persona.bath).toBe(puppy.persona.bath)
-    expect(Math.abs(filled.persona.social - 0.85)).toBeLessThanOrEqual(0.15)
+    expect(filled.persona[missing]).toBeCloseTo(derived, 5)
+    expect({ ...filled.persona, [missing]: 0 }).toEqual({ ...puppy.persona, [missing]: 0 })
   })
 
   it('leaves a puppy that has them as it is', () => {
@@ -110,6 +121,12 @@ describe('traits', () => {
       'Juguetón',
     ])
     expect(traits(persona({ curious: 0.9, social: 0.1 }))).toEqual(['Curioso', 'Va a su aire'])
+    expect(traits(persona({ social: 0.9 }))).toEqual(['Sociable'])
+    expect(traits(persona({ energy: 0.1, cuddly: 0.95, curious: 0.2 }))).toEqual([
+      'Mimoso',
+      'Tranquilo',
+      'Prudente',
+    ])
   })
 
   it('names three at most', () => {
