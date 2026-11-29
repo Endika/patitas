@@ -1,6 +1,7 @@
 // @vitest-environment node
 import * as THREE from 'three'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { slow } from '../../slow'
 import { BREEDS } from '@/domain/breeds'
 import { createCare, type Care } from '@/domain/care'
 import type { Anatomy } from '@/engine/puppy/anatomy'
@@ -49,7 +50,7 @@ beforeAll(() => {
   A = built.anatomy
   rest = dirtRest(g.attributes.position!.array, g.attributes.normal!.array, A.nose.c)
   reach = bathReach(A)
-}, 60_000)
+}, slow(60_000))
 
 const fresh = (care: Partial<Care> = {}): Care => ({ ...createCare(BREEDS.shiba, 0), ...care })
 
