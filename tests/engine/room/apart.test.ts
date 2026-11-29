@@ -5,7 +5,14 @@ import { BREEDS } from '@/domain/breeds'
 import { createMotionState, type MotionState } from '@/engine/motion/locomotion'
 import { setPose } from '@/engine/motion/poses'
 import { anatomy } from '@/engine/puppy/anatomy'
-import { APART_STEP, apartBy, keepApart, type ClampTo, type ScaleClear } from '@/engine/room/apart'
+import {
+  APART_STEP,
+  apartBy,
+  keepApart,
+  reachOf,
+  type ClampTo,
+  type ScaleClear,
+} from '@/engine/room/apart'
 import { bodyOf, bodyShape, createBody, sphereAt, SPHERES, type Body } from '@/engine/room/bodies'
 import { clampPlay, clampPlayTo, createCamera, fitCamera, playWorld } from '@/engine/room/camera'
 
@@ -148,6 +155,17 @@ describe('keepApart', () => {
   })
 })
 
+/** Fails unless every body is where its puppy puts it. */
+function expectBodiesMatch(states: MotionState[], bodies: Body[]) {
+  states.forEach((m, i) => {
+    for (let k = 0; k < SPHERES; k++) {
+      const q = sphereAt(placed(m), k),
+        p = sphereAt(bodies[i]!, k)
+      expect([p.x, p.z]).toEqual([expect.closeTo(q.x, 9), expect.closeTo(q.z, 9)])
+    }
+  })
+}
+
 /** One `keepApart` call as the room runs it: bodies placed from the states, which are then moved. */
 function once(
   states: MotionState[],
@@ -262,6 +280,28 @@ describe('keepApart on a pair', () => {
     expect(clearance(placed(a), placed(b))).toBeGreaterThanOrEqual(-1e-5)
   })
 
+  it('takes the straight way off a sleeper when it parts them, not a longer one', () => {
+    const a = at(0, 0),
+      b = at(0.33, 0)
+    setPose(a, 'sleep')
+    once([a, b])
+    expect(b.pos.z).toBe(0)
+    expect(b.pos.x).toBeGreaterThan(0.33)
+    expect(clearance(placed(a), placed(b))).toBeGreaterThanOrEqual(0)
+  })
+
+  it.each([
+    ['first', 0, [0.26, 0.2822]],
+    ['second', 1, [-0.0447, -0.0064]],
+  ])('moves the awake one the cheapest way when the sleeper is the %s', (_, at0, moved) => {
+    const pair = [at(0, 0), at(0.21, 0.28)]
+    setPose(pair[at0]!, 'sleep')
+    once(pair)
+    const awake = pair[1 - at0]!
+    expect(awake.pos.x).toBeCloseTo(moved[0]!, 3)
+    expect(awake.pos.z).toBeCloseTo(moved[1]!, 3)
+  })
+
   it('moves neither when both stay put', () => {
     const a = at(0, 0),
       b = at(0.1, 0)
@@ -330,11 +370,19 @@ describe('keepApart on a puppy that cannot be moved', () => {
     ['well to the right', -1.3],
     ['away from it', Math.PI],
   ])('has a walker stop short of a sleeper only when it walks %s', (_, off) => {
-    const walker = at(0.2, 0.1, -Math.PI / 2),
-      toward = Math.atan2(-0.1, -0.2) + off
-    walker.goal = new THREE.Vector3(0.2 + 3 * Math.cos(toward), 0, 0.1 + 3 * Math.sin(toward))
-    once([walker, sleeper()])
-    expect(walker.goal === null).toBe(Math.abs(off) < 0.5)
+    // Off the origin, with a goal near, so no sum or sign hides behind a zero or a long way
+    const toward = Math.atan2(-0.1, -0.2) + off,
+      goal = () => new THREE.Vector3(3.2 + 1.5 * Math.cos(toward), 0, 2.1 + 1.5 * Math.sin(toward)),
+      walkers = [0, 1].map(() => at(3.2, 2.1, -Math.PI / 2)),
+      asleep = () => {
+        const m = at(3, 2)
+        setPose(m, 'sleep')
+        return m
+      }
+    for (const w of walkers) w.goal = goal()
+    once([walkers[0]!, asleep()])
+    once([asleep(), walkers[1]!])
+    for (const w of walkers) expect(w.goal === null).toBe(Math.abs(off) < 0.5)
   })
 
   it.each([
@@ -373,31 +421,50 @@ describe('keepApart on a puppy that cannot be moved', () => {
   })
 
   it.each([
-    ['first', 0],
-    ['second', 1],
-  ])('takes back the turn a puppy made into a sleeper this frame, the %s of the pair', (_, at0) => {
-    const turner = heading(at(0, 0), 0.3, 0, -Math.PI / 2)
-    turner.yawRate = 3
-    once(at0 === 0 ? [turner, sleeper()] : [sleeper(), turner], { dt: 0.1 })
-    expect(turner.heading).toBeCloseTo(-Math.PI / 2 - 0.3, 9)
-    expect(turner.yawRate).toBe(0)
+    ['awake', (m: MotionState) => m, true],
+    ['pinned and walking', (m: MotionState) => ((m.goal = new THREE.Vector3(0, 0, 3)), m), true],
+    ['pinned', (m: MotionState) => m, false],
+    ['asleep', (m: MotionState) => (setPose(m, 'sleep'), m), false],
+  ] as const)('takes back the turn into another puppy only of one %s', (kind, prepare, takes) => {
+    for (const order of [0, 1]) {
+      const turner = prepare(heading(at(0, 0), 0.3, 0.1, -Math.PI / 2)),
+        // Pinned or asleep, a turner needs the other free to be pushed; an awake one, a sleeper
+        other = kind === 'awake' ? sleeper() : at(0, 0)
+      turner.yawRate = 3
+      const pinned = kind.startsWith('pinned')
+        ? order === 0
+          ? [true, false]
+          : [false, true]
+        : undefined
+      const pair = order === 0 ? [turner, other] : [other, turner]
+      expectBodiesMatch(pair, once(pair, { dt: 0.1, pinned }))
+      expect(turner.heading).toBeCloseTo(takes ? -Math.PI / 2 - 0.3 : -Math.PI / 2, 9)
+      expect(turner.yawRate).toBe(takes ? 0 : 3)
+    }
   })
 
-  it("leaves a turn that leads away from the sleeper, one made while no time passed, and the sleeper's own", () => {
+  it('leaves a turn that leads away from the sleeper, and one made while no time passed', () => {
     const away = heading(at(0, 0), 0.3, 0, -Math.PI / 2),
-      still = heading(at(0, 0), 0.3, 0, -Math.PI / 2),
-      asleep = sleeper()
+      still = heading(at(0, 0), 0.3, 0, -Math.PI / 2)
     away.yawRate = -3
     still.yawRate = 3
-    asleep.yawRate = 3
-    once([away, asleep], { dt: 0.1 })
+    const awayPair = [away, sleeper()]
+    expectBodiesMatch(awayPair, once(awayPair, { dt: 0.1 }))
     once([still, sleeper()])
     expect(away.heading).toBeCloseTo(-Math.PI / 2, 9)
     expect(away.yawRate).toBe(-3)
     expect(still.heading).toBeCloseTo(-Math.PI / 2, 9)
     expect(still.yawRate).toBe(3)
-    expect(asleep.yawRate).toBe(3)
-    expect(asleep.heading).toBe(0)
+  })
+
+  it('keeps the turn of a puppy that the push parted from another', () => {
+    const turner = at(0, 0),
+      other = at(0.4, 0)
+    turner.yawRate = 3
+    const pair = [turner, other]
+    expectBodiesMatch(pair, once(pair, { dt: 0.1 }))
+    expect(turner.heading).toBe(0)
+    expect(turner.yawRate).toBe(3)
   })
 })
 
@@ -425,8 +492,10 @@ describe('keepApart on a pair of walkers', () => {
     const a = walking(at(0, 0, 0), 0, 3),
       b = walking(at(0, 1.1, Math.PI), 0, -3)
     once([a, b])
+    // A slant of 45 degrees: each moves as far along x as along z
     expect(a.pos.x).toBeLessThan(-0.01)
-    expect(b.pos.x).toBeGreaterThan(0.01)
+    expect(b.pos.x).toBeCloseTo(b.pos.z - 1.1, 6)
+    expect(a.pos.x).toBeCloseTo(a.pos.z, 6)
     expect(a.goal).not.toBeNull()
     expect(b.goal).not.toBeNull()
   })
@@ -443,13 +512,33 @@ describe('keepApart on a pair of walkers', () => {
     const a = walking(at(0, 0, 0), 0, 3),
       b = walking(at(0.3, 0.3, -Math.PI / 2), -3, 0.3),
       c = walking(at(0, 0, 0), 0, -3),
-      d = walking(at(0.3, 0.3, -Math.PI / 2), -3, 0.3)
+      d = walking(at(0.3, 0.3, -Math.PI / 2), -3, 0.3),
+      e = walking(at(0, 0, 0), 0, 3),
+      f = walking(at(0.3, 0.3, -Math.PI / 2), 3, 0.3)
     once([a, b])
     once([c, d])
+    once([e, f])
     expect([a.goal, b.goal]).toEqual([null, null])
     expect(c.goal).not.toBeNull()
     expect(d.goal).toBeNull()
+    expect(e.goal).toBeNull()
+    expect(f.goal).not.toBeNull()
   })
+
+  it.each([
+    ['first', [true, false]],
+    ['second', [false, true]],
+  ])(
+    'has the %s of two walking into each other held pinned: the other is pushed straight',
+    (_, pinned) => {
+      const a = walking(at(0, 0, 0), 0, 3),
+        b = walking(at(0, 1.1, Math.PI), 0, -3)
+      once([a, b], { pinned })
+      expect(a.pos.x).toBe(0)
+      expect(b.pos.x).toBe(0)
+      expect(pinned[0] ? a.pos.z : b.pos.z).toBe(pinned[0] ? 0 : 1.1)
+    },
+  )
 
   it('has two walking the same way part straight apart', () => {
     const a = walking(at(0, 0, 0), 0, 3),
@@ -576,9 +665,13 @@ describe('keepApart on a walker and a puppy standing about', () => {
   })
 
   it('stops the walker when the puppy cannot be nudged clear in a step', () => {
-    const w = walker()
-    once([w, idleAt(0, 0.5)])
+    const w = walker(),
+      idle = at(...world(0, 1.1), H + Math.PI)
+    once([w, idle])
     expect(w.goal).toBeNull()
+    // They face each other, but only walkers keep to their right: this is parted straight
+    expect(Math.abs(movedFrom(idle, 0, 1.1).x)).toBeLessThan(1e-9)
+    expect(movedFrom(idle, 0, 1.1).z).toBeGreaterThan(0.01)
   })
 
   it('stops a walker that has nowhere to go', () => {
@@ -623,6 +716,37 @@ describe('apartBy', () => {
     expect(clearance(a, moved)).toBeGreaterThanOrEqual(-1e-9)
     expect(clearance(a, placed(at(0, 0.3 + t - 0.01)))).toBeLessThan(0)
     expect(apartBy(a, placed(at(3, 0)), 1, 0)).toBe(0)
+  })
+
+  it('goes round the pairs again when clearing one pair carries the body into another', () => {
+    const [nx, nz] = [Math.sin(6.228), Math.cos(6.228)],
+      a = placed(at(0, 0, 0.119)),
+      t = apartBy(a, placed(at(-0.226, -0.024, 4.983)), nx, nz)
+    expect(t).toBeCloseTo(0.58, 2)
+    const cleared = placed(at(-0.226 + t * nx, -0.024 + t * nz, 4.983))
+    expect(clearance(a, cleared)).toBeGreaterThanOrEqual(-1e-9)
+  })
+
+  it('is 0 for bodies that are clear, though pushed along they would meet', () => {
+    const lying = at(0, 0, 0.884),
+      sitting = at(0.305, -0.361, 3.963)
+    lying.pose = 'lie'
+    sitting.pose = 'sit'
+    const a = placed(lying),
+      b = placed(sitting)
+    expect(clearance(a, b)).toBeGreaterThan(0)
+    expect(apartBy(a, b, Math.sin(5.3268), Math.cos(5.3268))).toBe(0)
+  })
+})
+
+describe('reachOf', () => {
+  const sphere = (x: number, z: number, r: number) => ({ x, y: 0.4, z, r })
+  it.each([
+    ['its chest alone', sphere(1, 2, 0.5), sphere(1.1, 2.2, 0.1), sphere(0.9, 1.9, 0.1), 0.5],
+    ['its head', sphere(1, 2, 0.1), sphere(1.3, 2.4, 0.2), sphere(0.9, 1.9, 0.1), 0.7],
+    ['its rump', sphere(1, 2, 0.1), sphere(1.1, 2.1, 0.1), sphere(0.4, 1.2, 0.3), 1.3],
+  ])('reaches as far as %s from the chest', (_, chest, head, rump, reach) => {
+    expect(reachOf({ head, chest, rump })).toBeCloseTo(reach, 9)
   })
 })
 
