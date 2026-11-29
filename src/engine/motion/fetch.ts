@@ -61,6 +61,17 @@ export function createFetchState(): FetchState {
 
 const camPos = new THREE.Vector3()
 
+function faceCamera(m: MotionState, cam: FixedCamera): void {
+  cameraPosition(cam, camPos)
+  m.face = Math.atan2(camPos.x - m.pos.x, camPos.z - m.pos.z)
+}
+
+/** Where a ball is brought: in front of the camera's target, a little towards the camera. */
+function setDrop(f: FetchState, cam: FixedCamera): void {
+  const toCam = playAxes(cam)
+  f.drop.set(cam.target.x - toCam.fx * 0.45, 0, cam.target.z - toCam.fz * 0.45)
+}
+
 /**
  * Counts the seconds `f` has got no PROGRESS nearer its target, `dist` away now (starting again
  * when `fresh`). True the moment that reaches BLOCKED.
@@ -133,9 +144,8 @@ export function stepFetch(
       // It cannot get there: it sits and looks to the player, who can throw again
       f.task = 'free'
       f.taskT = 0
-      cameraPosition(cam, camPos)
       setPose(m, 'sit')
-      m.face = Math.atan2(camPos.x - m.pos.x, camPos.z - m.pos.z)
+      faceCamera(m, cam)
       ev.gaveUp = true
       return ev
     }
@@ -164,8 +174,7 @@ export function stepFetch(
     if (f.taskT > 0.65) {
       f.task = 'return'
       f.taskT = 0
-      const toCam = playAxes(cam)
-      f.drop.set(cam.target.x - toCam.fx * 0.45, 0, cam.target.z - toCam.fz * 0.45)
+      setDrop(f, cam)
       const through = f.holding ? ctx.wade?.(p.x, p.z) : null
       f.wading = !!through
       if (through) go(through.x, through.z, 'walk')
@@ -185,8 +194,7 @@ export function stepFetch(
     } else if (!m.goal) {
       f.task = 'present'
       f.taskT = 0
-      cameraPosition(cam, camPos)
-      m.face = Math.atan2(camPos.x - m.pos.x, camPos.z - m.pos.z)
+      faceCamera(m, cam)
     }
   } else if (f.task === 'present') {
     m.sitGoal = m.face == null ? 1 : 0
@@ -223,11 +231,12 @@ const STEAL_KEEN = 0.6,
 /** How far ahead of a puppy's middle its mouth is, near enough, standing or on the move. */
 const MOUTH_AHEAD = 0.41
 
-const stealOpts: GoToOpts = {
-  happy: 1,
-  energy: 1,
-  gait: 'hop',
-  clamp: (x, z) => [x, z],
+const releasePursuers = (fs: FetchState[]) => {
+  for (const g of fs)
+    if (g.task === 'pursue') {
+      g.task = 'free'
+      g.watch = true
+    }
 }
 
 export function pursueBall(
@@ -244,14 +253,9 @@ export function pursueBall(
   const f = fs[other],
     h = fs[holder]
   // With one puppy, the ball not on its way back or already taken once, nobody is after it
-  if (holder < 0 || !f || !h || !free[other] || ball.state !== 'mouth' || ball.stolen) {
-    for (const g of fs)
-      if (g.task === 'pursue') {
-        g.task = 'free'
-        g.watch = true
-      }
-    return
-  }
+  // Stryker disable next-line ConditionalExpression: with at most two puppies, no holder leaves `f` missing too; `!h` only narrows the type
+  if (!f || !h) return releasePursuers(fs)
+  if (!free[other] || ball.state !== 'mouth' || ball.stolen) return releasePursuers(fs)
   if (f.task === 'free' && f.watch && energies[other]! >= STEAL_KEEN) {
     f.task = 'pursue'
     f.taskT = 0
@@ -259,6 +263,13 @@ export function pursueBall(
   if (f.task !== 'pursue') return
   const m = ms[other]!,
     hm = ms[holder]!
+  const stealOpts: GoToOpts = {
+    happy: 1,
+    energy: 1,
+    gait: 'hop',
+    clamp: (x, z) => clampPlay(cam, x, z),
+    random,
+  }
   if (f.taskT > STEAL_TIME || h.wading) {
     f.task = 'free'
     f.watch = true
@@ -276,15 +287,16 @@ export function pursueBall(
   const turned = Math.abs(
     Math.atan2(Math.sin(m.heading - hm.heading), Math.cos(m.heading - hm.heading)),
   )
-  if (Math.hypot(mx - hx, mz - hz) > STEAL_MOUTHS || turned > STEAL_ALIGN) {
+  const apart = Math.hypot(mx - hx, mz - hz) > STEAL_MOUTHS
+  // Stryker disable next-line EqualityOperator: a heading difference is never exactly STEAL_ALIGN in floating point
+  const turnedAway = turned > STEAL_ALIGN
+  if (apart || turnedAway) {
     // Alongside its head, on whichever side it is already, and a little ahead
-    const side = (m.pos.x - hm.pos.x) * sx + (m.pos.z - hm.pos.z) * sz >= 0 ? 1 : -1
-    stealOpts.clamp = (cx, cz) => clampPlay(cam, cx, cz)
-    stealOpts.random = random
+    const side = ((m.pos.x - hm.pos.x) * sx + (m.pos.z - hm.pos.z) * sz >= 0 ? 1 : -1) * STEAL_SIDE
     goTo(
       m,
-      hm.pos.x + sx * side * STEAL_SIDE + fx * STEAL_LEAD,
-      hm.pos.z + sz * side * STEAL_SIDE + fz * STEAL_LEAD,
+      hm.pos.x + sx * side + fx * STEAL_LEAD,
+      hm.pos.z + sz * side + fz * STEAL_LEAD,
       stealOpts,
     )
     return
@@ -304,7 +316,6 @@ export function pursueBall(
   f.holding = true
   f.task = 'return'
   f.taskT = 0
-  const toCam = playAxes(cam)
-  f.drop.set(cam.target.x - toCam.fx * 0.45, 0, cam.target.z - toCam.fz * 0.45)
+  setDrop(f, cam)
   goTo(m, f.drop.x, f.drop.z, stealOpts)
 }
