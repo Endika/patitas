@@ -13,7 +13,7 @@ import {
   type BathReach,
   type Coat,
   type CoatTouch,
-} from './bath'
+} from './bath-logic'
 import { disposeTree, holdTool, type Grip } from './tool'
 
 export const HEART_MAX = 24

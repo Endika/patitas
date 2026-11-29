@@ -54,11 +54,11 @@ import {
   type RoutineState,
 } from '@/engine/motion/routine'
 import { bounceOff, rollOut, type BallState } from '@/engine/room/ball'
+import { createBath } from '@/engine/room/bath'
 import {
   bathReach,
   bathSpheres,
   beginBath,
-  createBath,
   createCoat,
   endBath,
   flushCoat,
@@ -68,7 +68,7 @@ import {
   type BathReach,
   type CoatTouch,
   type Coat,
-} from '@/engine/room/bath'
+} from '@/engine/room/bath-logic'
 import {
   beginBrush,
   createBrush,

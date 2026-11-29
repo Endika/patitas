@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { BREEDS } from '@/domain/breeds'
 import { anatomy } from '@/engine/puppy/anatomy'
 import { bodyShape, createBody } from '@/engine/room/bodies'
-import { beginBath, createBath } from '@/engine/room/bath'
+import { createBath } from '@/engine/room/bath'
+import { beginBath } from '@/engine/room/bath-logic'
 import { beginBrush, createBrush } from '@/engine/room/brush'
 import {
   createSelectRing,

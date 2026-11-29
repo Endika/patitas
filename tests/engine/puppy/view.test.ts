@@ -23,7 +23,8 @@ import {
   stepBehaviour,
   type BehaviourInput,
 } from '@/engine/puppy/behaviour'
-import { beginBath, createBath, createCoat } from '@/engine/room/bath'
+import { createBath } from '@/engine/room/bath'
+import { beginBath, createCoat } from '@/engine/room/bath-logic'
 import { createBrush } from '@/engine/room/brush'
 import { createCamera, fitCamera } from '@/engine/room/camera'
 import { computeSpots } from '@/engine/room/furniture'
