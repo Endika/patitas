@@ -22,6 +22,9 @@ import {
 import { POSE_TIME, POSES, setPose, stepPoses } from '@/engine/motion/poses'
 import {
   approach,
+  backOff,
+  clearTurn,
+  offSegment,
   bedSlots,
   BEG_EVERY,
   createPeer,
@@ -4977,6 +4980,98 @@ describe('walking', () => {
       },
     )
     expect(walks).toEqual([false, false, false, false, false])
+  })
+})
+
+describe('clearing the other', () => {
+  const bodies = (
+    own: [number, number],
+    heading: number,
+    other: [number, number],
+    otherHeading = 0,
+  ) => {
+    const a = createMotionState(),
+      b = createMotionState()
+    a.pos.set(own[0], 0, own[1])
+    a.heading = heading
+    b.pos.set(other[0], 0, other[1])
+    b.heading = otherHeading
+    return [
+      a,
+      b,
+      bodyOf(a.pos, a.heading, a.pose, SHAPE, createBody()),
+      bodyOf(b.pos, b.heading, b.pose, SHAPE, createBody()),
+    ] as const
+  }
+
+  it.each<[[number, number], number, [number, number], number, number?]>([
+    [[0, 0], -1.9, [1.2, 0.5], 1],
+    [[0, 0], -2.7, [0.5, 1.2], 1],
+    [[0, 0], 2, [-1.2, 0.6], -1],
+    [[0, 0], -0.9, [0.8, -0.9], -1],
+    [[2, 1], -1.9, [3.2, 1.5], 1],
+    [[-2, -1.5], 2, [-3.2, -0.9], -1],
+    [[0.5, 2], 0.6, [-0.6, 2.4], 1],
+    [
+      [1.7608179654926062, -0.33516629971563816],
+      2.4337290013208985,
+      [1.3279043212532995, 0.11261516325175758],
+      1,
+      1.4436768754385412,
+    ],
+    [
+      [-1.820883760228753, 2.439813882112503],
+      -1.3552414742298424,
+      [-2.15091268196702, 2.8651170596480373],
+      1,
+      -2.9764757151715457,
+    ],
+  ])(
+    'from %j facing %f, the head turns %i against %j',
+    (own, heading, other, turn, otherHeading) => {
+      const [, , a, b] = bodies(own, heading, other, otherHeading)
+      expect(clearTurn(heading, a, b)).toBe(turn)
+    },
+  )
+
+  it('backs straight off when the head barely swings, whichever way it would turn', () => {
+    const [a, b, bodyA, bodyB] = bodies([0, 0], -1.9, [1.2, 0.5])
+    backOff(createRoutineState(), a, b, a.pos, noEdge, [bodyA, bodyB])
+    expect([a.goal!.x, a.goal!.z]).toEqual([expect.closeTo(-0.5538, 3), expect.closeTo(-0.2308, 3)])
+  })
+})
+
+describe('stepping aside from beside a wall', () => {
+  it('counts how far the wall let it go from where it stood, whatever the depth', () => {
+    const [a, b] = walkers(
+      [
+        [-1, 0.2],
+        [1, 0.2],
+      ],
+      [
+        [-0.7, 0.2],
+        [-0.4, 0.2],
+      ],
+    ) as [Pup, Pup]
+    give([a, b], { clamp: (x, z) => [x, Math.min(z, 0.7)] })
+    expect([a.m.goal!.x, a.m.goal!.z]).not.toEqual([-1, 0.7])
+    expect(Math.hypot(a.m.goal!.x + 1, a.m.goal!.z - 0.2)).toBeGreaterThan(0.25)
+  })
+})
+
+describe('how far a point is from a path', () => {
+  it.each([
+    [[1, 1], [0, 0, 2, 0], 1],
+    [[-1, 1], [0, 0, 2, 0], Math.SQRT2],
+    [[3, 1], [0, 0, 2, 0], Math.SQRT2],
+    [[2, 0], [0, 0, 1, 2], Math.hypot(1.6, 0.8)],
+    [[3, 1], [1, 1, 2, 3], Math.hypot(1.6, 0.8)],
+    [[4, 5], [1, 1, 1, 1], 5],
+    [[0.5, 0.5], [0, 0, 1e-7, 0], Math.SQRT1_2],
+    [[2, 2], [1, 1, 3, 1], 1],
+    [[0, 3], [-2, 1, 4, 1], 2],
+  ] as const)('%j from %j is %f', (point, seg, far) => {
+    expect(offSegment(point[0], point[1], seg[0], seg[1], seg[2], seg[3])).toBeCloseTo(far, 6)
   })
 })
 

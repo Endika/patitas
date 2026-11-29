@@ -1801,7 +1801,7 @@ export function giveWay(
  * the bodies (its own, then the other's), it turns round only the way that swings its head off
  * the other: the other way, the turn would only be taken back.
  */
-function backOff(
+export function backOff(
   r: RoutineState,
   m: MotionState,
   other: MotionState,
@@ -1835,6 +1835,7 @@ function backOff(
       moved = Math.hypot(x - m.pos.x, z - m.pos.z)
     if (moved <= most) continue
     const swing = angle(Math.atan2(x - m.pos.x, z - m.pos.z) - m.heading)
+    // Stryker disable next-line EqualityOperator: a swing is never exactly SWING
     if (clear && Math.abs(swing) > SWING && Math.sign(swing) !== clear) continue
     most = moved
     bx = x
@@ -1854,7 +1855,7 @@ const SWING = 0.4
  * Which way a puppy facing `heading` turns its head (`own.head`) off the nearest sphere of
  * `other`: +1 turning with its heading, −1 against it.
  */
-function clearTurn(heading: number, own: Body, other: Body): number {
+export function clearTurn(heading: number, own: Body, other: Body): number {
   const h = own.head
   let qx = 0,
     qz = 0,
@@ -1883,7 +1884,7 @@ const MAKE_WAY = [0.6, 0.45, 0.3],
   PATH_CLEAR = 0.5
 
 /** How far (x, z) is from the segment from (ax, az) to (bx, bz). */
-function offSegment(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
+export function offSegment(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
   const lx = bx - ax,
     lz = bz - az,
     l2 = lx * lx + lz * lz,
