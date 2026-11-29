@@ -89,6 +89,7 @@ export function dirtRest(
   let top = 1e-6
   for (let i = 0; i < n; i++) top = Math.max(top, position[i * 3 + 1]!)
   const reach: number[] = []
+  // Stryker disable next-line EqualityOperator: the extra pass reads past the arrays, writes nothing and reaches nothing
   for (let i = 0; i < n; i++) {
     const x = position[i * 3]!,
       y = position[i * 3 + 1]!,
@@ -107,6 +108,7 @@ export function dirtRest(
       patchy
     // Rolled on, the fur facing up and to the sides above the legs, the head left out
     const above = sm(BELLY_TOP.from + edge, BELLY_TOP.to + edge, y),
+      // Stryker disable next-line ArithmeticOperator: ROLLED_ONTO is -1, and dividing by it multiplies by it
       side = normal[i * 3]! * ROLLED_ONTO
     back[i] =
       above *
@@ -164,6 +166,7 @@ export function soilFromMud(
   dt: number,
   wallow: Wallow | null = null,
 ): boolean {
+  // Stryker disable next-line ConditionalExpression,LogicalOperator,EqualityOperator: one non-positive factor already adds nothing, so only both together (negative) need the guard
   if (depth <= 0 || dt <= 0) return false
   const dig = wallow === 'dig' ? DIG_TIMES : 1,
     roll = wallow === 'roll' ? depth * dt : 0
@@ -259,14 +262,21 @@ export function redistributeDirt(field: Float32Array, rest: DirtRest, level: num
     return field.length ? s / field.length : 0
   }
   level = Math.min(1, Math.max(0, level))
+  // Stryker disable next-line ConditionalExpression,EqualityOperator,BlockStatement: bisecting towards 1 ends within 1e-11 of 1 + SPREAD, the same float32 field
+  if (level >= 1) {
+    fill(1 + SPREAD)
+    return
+  }
   let lo = 0,
     hi = 1 + SPREAD
+  // Stryker disable next-line EqualityOperator: one more halving of an interval already below float32 precision
   for (let n = 0; n < 40; n++) {
     const mid = (lo + hi) / 2
+    // Stryker disable next-line EqualityOperator: no level lands exactly on a value fill returns between two plateaus
     if (fill(mid) < level) lo = mid
     else hi = mid
   }
-  fill(level >= 1 ? 1 + SPREAD : level <= 0 ? 0 : (lo + hi) / 2)
+  fill(level <= 0 ? 0 : (lo + hi) / 2)
 }
 
 /**

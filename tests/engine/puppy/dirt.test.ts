@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
+import { slow } from '../../slow'
 import { BREEDS } from '@/domain/breeds'
 import { addMess, createCare, messPenalty } from '@/domain/care'
 import {
@@ -23,6 +24,24 @@ import { meanOf, standIn as body, type Part } from './standIn'
 /** Stands `secs` in mud `depth` deep, soiled the way the room does it. */
 const wade = (field: Float32Array, rest: DirtRest, depth: number, secs: number) => {
   for (let t = 0; t < secs - 1e-9; t += DIRT_STEP) soilFromMud(field, rest, depth, DIRT_STEP)
+}
+
+type Weights = Partial<Record<Part | 'upFlank', number>>
+
+/** A hand-made rest with one vertex per entry, each carrying just the weights it names. */
+const restOf = (vertices: Weights[], order: number[] = []): DirtRest => {
+  const of = (key: keyof Weights) => Float32Array.from(vertices, (v) => v[key] ?? 0)
+  return {
+    position: new Float32Array(vertices.length * 3),
+    paw: of('paw'),
+    belly: of('belly'),
+    muzzle: of('muzzle'),
+    back: of('back'),
+    flank: of('flank'),
+    upFlank: of('upFlank'),
+    order: Float32Array.from(vertices, (_, i) => order[i] ?? 0),
+    reach: Uint32Array.from(vertices, (_, i) => i),
+  }
 }
 
 describe('dirt', () => {
@@ -84,7 +103,7 @@ describe('dirt', () => {
   // Building a real mesh takes a few seconds
   it(
     'one roll leaves the back and the flank it lies on about half dirty, the other flank and the top of the head far less',
-    { timeout: 30000 },
+    { timeout: slow(30_000) },
     () => {
       const built = buildPuppyGeometry(BREEDS.dorado),
         g = built.geometry,
@@ -267,5 +286,129 @@ describe('dirt', () => {
     const loaded = createDirtField(rest.paw.length)
     redistributeDirt(loaded, rest, 1 - care.cleanliness - messPenalty(care))
     expect(withDirt(care, loaded).cleanliness).toBeCloseTo(care.cleanliness, 3)
+  })
+
+  it.each([
+    ['paw', 1, 0.1, null, 0.04],
+    ['paw', 0.15, 0.1, null, 0.02],
+    ['paw', 1, 0.1, 'dig', 0.1],
+    ['belly', 1, 0.1, null, 0.01],
+    ['belly', 0.55, 0.1, null, 0.005],
+    ['belly', 1, 0.1, 'dig', 0.025],
+    ['belly', 1, 0.1, 'roll', 0.04],
+    ['muzzle', 1, 0.1, null, 0.006],
+    ['muzzle', 0.8, 0.1, null, 0.003],
+    ['muzzle', 1, 0.1, 'dig', 0.015],
+    ['back', 1, 0.1, 'roll', 0.019],
+    ['flank', 1, 0.1, 'roll', 0.02],
+    ['upFlank', 1, 0.1, 'roll', 0.005],
+  ] as const)(
+    'one step on a vertex that takes only %s dirt at depth %s over %s s (%s) adds %s',
+    (part, depth, dt, wallow, added) => {
+      const f = createDirtField(1)
+      expect(soilFromMud(f, restOf([{ [part]: 1 }]), depth, dt, wallow)).toBe(true)
+      expect(f[0]).toBeCloseTo(added, 6)
+    },
+  )
+
+  it('does not soil from a step that is not in the mud for any time, and not what gives nothing', () => {
+    const f = createDirtField(2)
+    f[1] = 1
+    const rest = restOf([{ back: 1 }, { paw: 1 }])
+    // Standing, the back takes nothing, and a full vertex takes no more
+    expect(soilFromMud(f, rest, 1, 1)).toBe(false)
+    expect([...f]).toEqual([0, 1])
+    expect(soilFromMud(createDirtField(1), restOf([{ paw: 1 }]), -1, -1)).toBe(false)
+  })
+
+  it('scrubAt takes off up to the amount at the middle, squared down to nothing at the radius', () => {
+    const rest = {
+      ...restOf([{}, {}, {}, {}, {}, {}]),
+      position: new Float32Array([
+        ...[0.25, 0.5, -0.5],
+        ...[1.25, 0.5, -0.5],
+        ...[0.25, 0.5, 0.5],
+        ...[0.25, 1.5, -0.5],
+        ...[2.25, 0.5, -0.5],
+        ...[3, 3, 3],
+      ]),
+    }
+    const point = { x: 0.25, y: 0.5, z: -0.5 }
+    const f = createDirtField(6).fill(1)
+    expect(scrubAt(f, rest, point, 2, 0.5)).toBe(true)
+    expect([...f].map((v) => Math.round(v * 1e5) / 1e5)).toEqual([
+      0.5, 0.71875, 0.71875, 0.71875, 1, 1,
+    ])
+    // Right on the radius takes nothing, so nothing changed
+    const edge = createDirtField(6).fill(1)
+    edge.fill(0, 0, 4)
+    expect(scrubAt(edge, rest, point, 2, 0.5)).toBe(false)
+  })
+
+  it('the mean dirt of no vertices is 0', () => {
+    expect(meanDirt(new Float32Array(0))).toBe(0)
+  })
+
+  it('a level of 0 or of 1 spreads to exactly clean or exactly dirty', () => {
+    const rest = restOf([{}, {}, {}], [0, 0.5, 1])
+    for (const [level, v] of [
+      [0, 0],
+      [-1, 0],
+      [1, 1],
+      [2, 1],
+    ] as const) {
+      const f = createDirtField(3)
+      redistributeDirt(f, rest, level)
+      expect([...f]).toEqual([v, v, v])
+    }
+  })
+
+  it('stepDirt starts counting again each time it leaves the mud', () => {
+    const d = createDirt(restOf([{ paw: 1 }]))
+    expect(stepDirt(d, 1, DIRT_STEP / 2)).toBe(false)
+    expect(stepDirt(d, 0, DIRT_STEP / 5)).toBe(false)
+    expect(d.acc).toBe(0)
+    expect(stepDirt(d, 1, DIRT_STEP / 2)).toBe(false)
+    expect(stepDirt(d, 1, DIRT_STEP / 2)).toBe(true)
+    expect(stepDirt(d, 1, DIRT_STEP)).toBe(true)
+    expect(stepDirt(d, 0, 1)).toBe(false)
+  })
+
+  it('a paw on the very edge of a mess is not in it', () => {
+    const under = [{ x: 1, z: 1, r: 0.5 }]
+    expect(messDepth(under, [{ pos: { x: 1.5, z: 1 } }])).toBe(0)
+    expect(messDepth(under, [{ pos: { x: 1.25, z: 1 } }])).toBeGreaterThan(0)
+  })
+
+  it('works out, from each vertex, how readily paws, belly, muzzle, back and flanks take mud', () => {
+    const position = new Float32Array([
+      ...[0.07, 0.11, 0.3],
+      ...[-0.1, 0.28, 0.1],
+      ...[0.15, 0.3, 0.15],
+      ...[0.2, 0.3, 0.15],
+      ...[0.15, 0.55, 0.62],
+      ...[0, 0.03, 0.3],
+      ...[0.3, 0.7, 0],
+    ])
+    const normal = new Float32Array([
+      ...[0, -0.5, 0.87],
+      ...[0.5, -0.9, 0.3],
+      ...[-0.6, 0.6, 0.5],
+      ...[0.6, 0.5, 0],
+      ...[0, 0, 1],
+      ...[0, -0.2, 0.98],
+      ...[0, 0, 1],
+    ])
+    const rest = dirtRest(position, normal, [0.1, 0.5, 0.6])
+    const got = (key: 'paw' | 'belly' | 'muzzle' | 'back' | 'flank' | 'upFlank' | 'order') =>
+      [...rest[key]].map((v) => Math.round(v * 1e4) / 1e4)
+    expect(got('paw')).toEqual([0.4307, 0, 0, 0, 0, 0.9348, 0])
+    expect(got('belly')).toEqual([0.3428, 0.7627, 0, 0, 0, 0, 0])
+    expect(got('muzzle')).toEqual([0, 0, 0, 0, 0.8209, 0, 0])
+    expect(got('back')).toEqual([0, 0, 0.3179, 0.2479, 0, 0, 0])
+    expect(got('flank')).toEqual([0, 0, 0.2372, 0, 0, 0, 0])
+    expect(got('upFlank')).toEqual([0, 0.0465, 0, 0.2557, 0, 0, 0])
+    expect(got('order')).toEqual([0.3679, 0.4661, 0.5714, 0.5714, 0.6306, 0.0652, 1])
+    expect([...rest.reach]).toEqual([0, 1, 2, 3, 4, 5])
   })
 })
