@@ -1,6 +1,6 @@
 // @vitest-environment node
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { BREEDS, type Persona } from '@/domain/breeds'
 import {
   addMess,
@@ -2659,6 +2659,966 @@ describe('napping off the other lying there', () => {
     expect(stays(lying(0, 0, 0), [0.12, -0.12])).toEqual(['none', 0])
     expect(stays(lying(0, 0, 0), [0, 0.205])).toEqual(['none', 0])
     expect(stays(lying(0.5, 0.3, 0), [0.5, -0.2])).toEqual(['none', 0])
+  })
+})
+
+/** The other, standing at (x, z) turned to `heading`, doing `routine`. */
+const standing = (x: number, z: number, heading: number, routine: Routine = 'none'): Peer => {
+  const peer = createPeer(BREEDS.shiba.defaultPersona)
+  peer.pos.set(x, 0, z)
+  peer.heading = heading
+  peer.routine = routine
+  return peer
+}
+const noEdge = (x: number, z: number): [number, number] => [x, z]
+
+describe('going up to greet', () => {
+  const greet = (
+    peer: Peer | undefined,
+    tweak: (p: Pup) => void = () => {},
+    more: Partial<RoutineCtx> = {},
+    opts: { dt?: number } = {},
+  ) => frame('greeting', tweak, { peer, clamp: noEdge, ...more }, opts)
+  /** At its place by the other, at (0, 1.15) from it and turned to it. */
+  const there = (p: Pup) => {
+    p.m.pos.set(0, 0, 1.15)
+    p.m.heading = Math.PI
+    p.r.target.set(0, 0, 1.15)
+  }
+
+  it.each([
+    ['no longer there', undefined],
+    ['busy', Object.assign(standing(0, 0, 0, 'greeted'), { busy: true })],
+    ['sitting', Object.assign(standing(0, 0, 0, 'greeted'), { pose: 'sit' as const })],
+    ['at something else', standing(0, 0, 0, 'eating')],
+  ])('gives it up when the other is %s', (_name, peer) => {
+    const { p, ev } = greet(peer, (q) => {
+      q.m.goal = new THREE.Vector3(1, 0, 1)
+      q.r.greetDue = 5
+    })
+    expect([p.r.routine, p.m.goal, ev.greeted]).toEqual(['none', null, undefined])
+    expect([p.r.greetDue, p.m.bowGoal]).toEqual([0, 0])
+  })
+
+  it('gives it up for a meal it is hungry for, or when sleepy', () => {
+    const peer = standing(0, 0, 0, 'greeted')
+    const hungry = greet(peer, (p) => (p.care = { ...p.care, hunger: 0.5 }), { bowl: 1 })
+    const sleepy = greet(peer, (p) => (p.care = { ...p.care, energy: 0.1 }))
+    expect([hungry.p.r.routine, sleepy.p.r.routine]).toEqual(['none', 'none'])
+  })
+
+  it('waits only a second for the other to turn to be greeted, ten for itself to get there', () => {
+    const peer = standing(3, 3, 0)
+    const after = (t: number, other: Peer) => greet(other, (p) => (p.r.t = t), {}, { dt: 0.5 }).p.r
+    expect([after(0.4, peer).routine, after(0.5, peer).routine]).toEqual(['greeting', 'none'])
+    const greeted = standing(3, 3, 0, 'greeted')
+    expect([after(9.5, greeted).routine, after(9.6, greeted).routine]).toEqual(['greeting', 'none'])
+  })
+
+  it('walks up to a spot head to head with the other, from the side it comes from', () => {
+    const peer = standing(0.5, 0.3, 0, 'greeted')
+    const { p } = greet(peer, (q) => {
+      q.m.pos.set(2.3, 0, 2.7)
+      q.r.target.set(5, 0, 5)
+      q.r.there = true
+    })
+    expect([p.r.target.x, p.r.target.z]).toEqual([1.19, 1.22].map((v) => expect.closeTo(v, 5)))
+    expect([p.r.there, p.r.sniffT]).toEqual([false, -1])
+    expect(p.m.goal).not.toBeNull()
+    const stacked = greet(peer, (q) => q.m.pos.set(0.5, 0, 0.3)).p
+    expect([stacked.r.target.x, stacked.r.target.z]).toEqual([0.5, 0.3])
+  })
+
+  it('keeps the spot it chose unless the other moved it more than 6 cm', () => {
+    const peer = standing(0, 0, 0, 'greeted')
+    const target = (dx: number) =>
+      greet(peer, (q) => {
+        q.m.pos.set(1.8, 0, 2.4)
+        q.r.target.set(0.69 + dx, 0, 0.92)
+      }).p.r.target.x
+    expect(target(0.03)).toBeCloseTo(0.72)
+    expect(target(0.07)).toBeCloseTo(0.69)
+    const exactly = greet(peer, (q) => q.r.target.set(0, 0, 0), { clamp: () => [0.06, 0] })
+    expect(exactly.p.r.target.x).toBe(0)
+  })
+
+  it('begins sniffing once there, each turned to the other, and not before', () => {
+    const peer = standing(0, 0, 0, 'greeted')
+    const sniffT = (tweak: (p: Pup) => void, other = peer) =>
+      greet(other, (p) => {
+        there(p)
+        tweak(p)
+      }).p.r.sniffT
+    expect(sniffT(() => {})).toBeCloseTo(DT)
+    expect(sniffT((p) => (p.m.heading = 0))).toBe(-1)
+    expect(sniffT(() => {}, standing(0, 0, 1, 'greeted'))).toBe(-1)
+  })
+
+  it('sniffs noses three seconds, bowing and bobbing, turned to the other', () => {
+    const peer = standing(0, 0, 0, 'greeted')
+    const sniff = (sniffT: number, dt: number) =>
+      greet(
+        peer,
+        (p) => {
+          there(p)
+          p.r.sniffT = sniffT
+          p.r.heading = 9
+          p.m.bowGoal = 1
+        },
+        {},
+        { dt },
+      )
+    const up = sniff(0.1, 0.1)
+    expect([up.p.r.sniffT, up.p.m.bowGoal, up.p.r.heading]).toEqual([
+      expect.closeTo(0.2),
+      0.225,
+      Math.PI,
+    ])
+    expect(sniff(0.9, 0.1).p.m.bowGoal).toBe(0)
+    const under = sniff(2.4, 0.5)
+    expect([under.p.r.routine, under.ev.greeted]).toEqual(['greeting', undefined])
+    const done = sniff(2.5, 0.5)
+    expect([done.p.r.routine, done.ev.greeted, done.p.r.greetAgo]).toEqual(['none', true, 0])
+  })
+
+  it('goes on sniffing from the moment it began, even a step off its spot', () => {
+    const { p } = greet(
+      standing(0, 0, 0, 'greeted'),
+      (q) => {
+        q.m.pos.set(0, 0, 3)
+        q.r.target.set(0, 0, 1.15)
+        q.r.sniffT = 0
+      },
+      {},
+      { dt: 0.1 },
+    )
+    expect(p.r.sniffT).toBeCloseTo(0.1)
+  })
+})
+
+describe('being greeted', () => {
+  const greeted = (
+    peer: Peer | undefined,
+    tweak: (p: Pup) => void = () => {},
+    more: Partial<RoutineCtx> = {},
+    opts: { dt?: number } = {},
+  ) =>
+    frame(
+      'greeted',
+      (p) => {
+        p.m.pos.set(0, 0, 0)
+        tweak(p)
+      },
+      { peer, ...more },
+      opts,
+    )
+  const towards = standing(0, 1.15, Math.PI, 'greeting')
+
+  it.each([
+    ['gone', undefined, () => {}],
+    ['at something else', standing(0, 1.15, Math.PI, 'none'), () => {}],
+    ['called away', towards, (p: Pup) => (p.m.goal = new THREE.Vector3(1, 0, 1))],
+    ['hungry', towards, (p: Pup) => (p.care = { ...p.care, hunger: 0.5 })],
+    ['sleepy', towards, (p: Pup) => (p.care = { ...p.care, energy: 0.1 })],
+  ])('gives it up when %s, glad of it only once the sniff was long enough', (_n, peer, tweak) => {
+    const over = (sniffT: number) =>
+      greeted(
+        peer,
+        (p) => {
+          p.r.sniffT = sniffT
+          tweak(p)
+        },
+        { bowl: 1 },
+      )
+    expect([over(2.7).p.r.routine, over(2.7).ev.greeted]).toEqual(['none', undefined])
+    expect([over(2.75).p.r.routine, over(2.75).ev.greeted]).toEqual(['none', true])
+  })
+
+  it('counts the sniff only while near, facing and faced', () => {
+    const sniffT = (peer: Peer, heading = 0) =>
+      greeted(peer, (p) => (p.m.heading = heading)).p.r.sniffT
+    expect(sniffT(towards)).toBeCloseTo(DT)
+    expect(sniffT(standing(0, 1.4, Math.PI, 'greeting'))).toBe(-1)
+    expect(sniffT(towards, 1)).toBe(-1)
+    expect(sniffT(towards, -0.4)).toBe(-1)
+    expect(sniffT(standing(0, 1.15 + 0.2, Math.PI, 'greeting'))).toBe(-1)
+    expect(sniffT(standing(0, 1.15, 0, 'greeting'))).toBe(-1)
+    const m = { x: 0.5, z: 0.3 },
+      o = { x: 1, z: 1.1 }
+    const diagonal = standing(o.x, o.z, Math.atan2(m.x - o.x, m.z - o.z), 'greeting')
+    const sideways = greeted(diagonal, (p) => {
+      p.m.pos.set(m.x, 0, m.z)
+      p.m.heading = Math.atan2(o.x - m.x, o.z - m.z)
+    })
+    expect(sideways.p.r.sniffT).toBeCloseTo(DT)
+  })
+
+  it('bobs while the other is near, by the beat of its own time', () => {
+    const bow = (peer: Peer, t: number) =>
+      greeted(
+        peer,
+        (p) => {
+          p.r.t = t
+          p.m.bowGoal = 0.5
+        },
+        {},
+        { dt: 0.5 },
+      ).p.m.bowGoal
+    const far = standing(0, 3, Math.PI, 'greeting')
+    expect([bow(towards, -0.5), bow(towards, 0), bow(far, -0.5)]).toEqual([0.225, 0, 0])
+  })
+})
+
+describe('asking to play', () => {
+  const invite = (
+    peer: Peer | undefined,
+    tweak: (p: Pup) => void = () => {},
+    more: Partial<RoutineCtx> = {},
+    opts: { dt?: number } = {},
+  ) =>
+    frame(
+      'inviting',
+      (p) => {
+        p.r.playAgo = 40
+        tweak(p)
+      },
+      { peer, ...more },
+      opts,
+    )
+  const other = standing(1, 1, 0)
+
+  it('joins in as soon as the other starts sparring, and gives up with no other', () => {
+    expect(invite(standing(1, 1, 0, 'sparring')).p.r.routine).toBe('sparring')
+    expect(invite(undefined).p.r.routine).toBe('none')
+  })
+
+  it('bows to the other for up to two seconds', () => {
+    const asking = invite(other, (p) => (p.r.t = 1.5), {}, { dt: 0.5 })
+    expect([asking.p.r.routine, asking.p.m.bowGoal]).toEqual(['inviting', 1])
+    expect(asking.p.r.heading).toBeCloseTo(Math.atan2(1 - 0.12, 1 + 0.12))
+    const over = invite(
+      other,
+      (p) => {
+        p.r.t = 1.6
+        p.m.goal = new THREE.Vector3(1, 0, 1)
+        p.m.bowGoal = 1
+        p.m.face = 1
+      },
+      {},
+      { dt: 0.5 },
+    )
+    expect([
+      over.p.r.routine,
+      over.p.r.playAgo,
+      over.p.m.goal,
+      over.p.m.face,
+      over.p.m.bowGoal,
+      over.ev.played,
+    ]).toEqual(['none', 0, null, null, 0, undefined])
+  })
+
+  it('gives it up when the other is busy or not standing, or for a meal or sleep', () => {
+    const ends = (peer: Peer, tweak: (p: Pup) => void = () => {}, more: Partial<RoutineCtx> = {}) =>
+      invite(peer, tweak, more).p.r.routine
+    expect([
+      ends(Object.assign(standing(1, 1, 0), { busy: true })),
+      ends(Object.assign(standing(1, 1, 0), { pose: 'sit' as const })),
+      ends(other, (p) => (p.care = { ...p.care, hunger: 0.5 }), { bowl: 1 }),
+      ends(other, (p) => (p.care = { ...p.care, energy: 0.1 })),
+    ]).toEqual(['none', 'none', 'none', 'none'])
+  })
+
+  it('with both asking at once, the one in the second place answers instead, keeping its pause', () => {
+    const both = standing(1, 1, 0, 'inviting')
+    const second = invite(both, (p) => (p.m.bowGoal = 1), { place: 1 })
+    expect([second.p.r.routine, second.p.m.bowGoal, second.p.r.playAgo]).toEqual([
+      'none',
+      0,
+      expect.closeTo(40, 1),
+    ])
+    expect(invite(both, () => {}, { place: 0 }).p.r.routine).toBe('inviting')
+    expect(invite(other, () => {}, { place: 1 }).p.r.routine).toBe('inviting')
+  })
+})
+
+describe('playing in place', () => {
+  const play = (
+    peer: Peer | undefined,
+    tweak: (p: Pup) => void = () => {},
+    more: Partial<RoutineCtx> = {},
+    opts: { dt?: number } = {},
+  ) => frame('sparring', tweak, { peer, ...more }, opts)
+  const mate = standing(1, 1, 0, 'sparring')
+
+  it('ends at eight seconds, and counts as played if the other ended it within half a second', () => {
+    const at = (playT: number, peer = mate) =>
+      play(peer, (p) => (p.r.playT = playT), {}, { dt: 0.5 })
+    expect(at(7.4).p.r.routine).toBe('sparring')
+    const done = at(7.5)
+    expect([done.p.r.routine, done.ev.played, done.p.r.playAgo]).toEqual(['none', true, 0])
+    const early = at(6.9, standing(1, 1, 0))
+    expect([early.p.r.routine, early.ev.played]).toEqual(['none', undefined])
+    expect(at(7, standing(1, 1, 0)).ev.played).toBe(true)
+    expect(play(undefined, (p) => (p.r.playT = 7.5), {}, { dt: 0.5 }).ev.played).toBe(true)
+  })
+
+  it('ends for a busy other, a meal or sleep, whatever the time', () => {
+    const ends = (peer: Peer, tweak: (p: Pup) => void = () => {}, more: Partial<RoutineCtx> = {}) =>
+      play(peer, tweak, more).p.r.routine
+    expect([
+      ends(Object.assign(standing(1, 1, 0, 'sparring'), { busy: true })),
+      ends(standing(1, 1, 0, 'eating')),
+      ends(mate, (p) => (p.care = { ...p.care, hunger: 0.5 }), { bowl: 1 }),
+      ends(mate, (p) => (p.care = { ...p.care, energy: 0.1 })),
+    ]).toEqual(['none', 'none', 'none', 'none'])
+  })
+
+  // [place, seconds in before, step, bows, swings to]: a beat of 1.6 s, the second half a beat behind
+  it.each([
+    [0, 0, 0.4, true, 0],
+    [0, 0.3, 0.5, false, -1],
+    [0, 0.7, 0.5, false, -1],
+    [0, 1.1, 0.5, true, 0],
+    [0, 2.1, 0.5, false, 1],
+    [0, 3.7, 0.5, false, -1],
+    [1, 0, 0.4, false, -1],
+    [1, 0.7, 0.5, true, 0],
+  ])('place %i, %f s in, %f later: bows %s, swings %i', (place, before, dt, bows, swing) => {
+    const { p } = play(mate, (q) => (q.r.playT = before), { place }, { dt })
+    const toOther = Math.atan2(1 - 0.12, 1 + 0.12)
+    expect(p.m.bowGoal).toBe(bows ? 1 : 0)
+    expect(p.m.face).toBeCloseTo(toOther + swing * 0.6)
+    expect(p.m.goal).toBeNull()
+  })
+})
+
+describe('a few steps behind the other', () => {
+  const BIG = fitCamera(createCamera(), 2.1)
+  const big = { spots: computeSpots(BIG, 1), clamp: (x: number, z: number) => clampPlay(BIG, x, z) }
+  const follow = (
+    peer: Peer | undefined,
+    tweak: (p: Pup) => void = () => {},
+    more: Partial<RoutineCtx> = {},
+    opts: { dt?: number } = {},
+  ) =>
+    frame(
+      'following',
+      (p) => {
+        p.r.toMudToo = true
+        tweak(p)
+      },
+      { ...big, peer, ...more },
+      opts,
+    )
+  const toMud = standing(0, 0, 0, 'toMud')
+  const far = (p: Pup) => p.m.pos.set(2, 0, -2)
+
+  it.each([
+    ['gone', undefined, 0],
+    ['busy', Object.assign(standing(0, 0, 0, 'toMud'), { busy: true }), 0],
+    ['done and clear of the puddle', standing(0, 0, 0, 'none'), 0],
+    ['gone for good', toMud, 31],
+  ])('stops when the other is %s', (_name, peer, t) => {
+    const { p } = follow(
+      peer,
+      (q) => {
+        far(q)
+        q.r.t = t
+        q.m.goal = new THREE.Vector3(1, 0, 1)
+        q.m.face = 1
+        q.m.bowGoal = 1
+      },
+      {},
+    )
+    expect([p.r.routine, p.m.goal, p.m.face, p.m.bowGoal]).toEqual(['none', null, null, 0])
+  })
+
+  it('goes on while the other is still out there, until thirty seconds are up', () => {
+    const at = (t: number, peer = toMud) =>
+      follow(
+        peer,
+        (q) => {
+          far(q)
+          q.r.t = t
+        },
+        {},
+        { dt: 0.5 },
+      ).p.r.routine
+    expect([at(29.5), at(29.6)]).toEqual(['following', 'none'])
+    expect(at(0, standing(-1.479, -0.57 + 0.2, 0, 'none'))).toBe('following')
+  })
+
+  it('stops for a meal it is hungry for, or when sleepy', () => {
+    const stops = (tweak: (p: Pup) => void, more: Partial<RoutineCtx> = {}) =>
+      follow(
+        toMud,
+        (p) => {
+          far(p)
+          tweak(p)
+        },
+        more,
+      ).p.r.routine
+    expect([
+      stops((p) => (p.care = { ...p.care, hunger: 0.5 }), { bowl: 1 }),
+      stops((p) => (p.care = { ...p.care, energy: 0.1 })),
+    ]).toEqual(['none', 'none'])
+  })
+
+  it('walks to a spot 1.2 behind the other on the way to the mud, or to the garden', () => {
+    const behind = (toMudToo: boolean, peer: Peer) => {
+      const { p } = follow(peer, (q) => {
+        far(q)
+        q.r.toMudToo = toMudToo
+        q.r.there = true
+        q.r.heading = 9
+      })
+      return { to: [p.r.target.x, p.r.target.z], goal: p.m.goal, there: p.r.there }
+    }
+    const mud = behind(true, standing(0, -1, 0, 'toMud'))
+    expect(mud.to[0]).toBeCloseTo(1.1525, 3)
+    expect(mud.to[1]).toBeCloseTo(-1.3344, 3)
+    expect(mud.goal).not.toBeNull()
+    expect(mud.there).toBe(false)
+    const garden = behind(false, standing(0.5, -1, 0, 'toGarden'))
+    expect(garden.to[0]).toBeCloseTo(1.4265, 3)
+    expect(garden.to[1]).toBeCloseTo(-1.7626, 3)
+    expect(garden.goal).not.toBeNull()
+  })
+
+  it('stands watching once within 1.4 of the other, or when there is no room behind it', () => {
+    const peer = standing(0.5, -1, 0, 'toGarden')
+    const watch = (d: number, more: Partial<RoutineCtx> = {}) =>
+      follow(
+        peer,
+        (q) => {
+          q.r.toMudToo = false
+          q.m.pos.set(0.5 + d, 0, -1)
+          q.m.goal = new THREE.Vector3(1, 0, 1)
+          q.r.t = 0.4
+          q.r.heading = 9
+        },
+        more,
+        { dt: 0.5 },
+      ).p
+    for (const p of [watch(1.4), watch(1.2), watch(3, { clamp: () => [100, 100] })]) {
+      expect(p.m.goal).toBeNull()
+      expect(p.r.heading).toBeCloseTo(-Math.PI / 2)
+      expect(p.m.bowGoal).toBe(0.45)
+    }
+    expect(watch(1.5).m.goal).not.toBeNull()
+  })
+
+  it('bobs its head to the beat while it watches', () => {
+    const bob = (t: number) =>
+      follow(
+        toMud,
+        (q) => {
+          q.m.pos.set(1, 0, 0)
+          q.r.t = t
+        },
+        {},
+        { dt: 0.5 },
+      ).p.m.bowGoal
+    expect([bob(0.4), bob(-0.4)]).toEqual([0.45, 0])
+  })
+})
+
+describe('stretching', () => {
+  const stretch = (tweak: (p: Pup) => void, opts: { dt?: number; now?: number } = {}) =>
+    frame('stretch', tweak, {}, opts)
+
+  it('stands up, and starts the stretch with a bow that lasts 0.9 s', () => {
+    const sitting = stretch((p) => setPose(p.m, 'sit', 99))
+    expect(sitting.p.m.pose).toBe('stand')
+    expect(stretch((p) => (p.m.poseT = 5)).p.m.poseT).toBe(5)
+    const bow = (t: number) => stretch((p) => (p.r.t = t), { dt: 0.5 }).p.m.bowGoal
+    expect([bow(0.3), bow(0.4)]).toEqual([1, 0])
+  })
+
+  it('yawns once, as half a second goes by', () => {
+    const yawn = (t: number, dt: number) => stretch((p) => (p.r.t = t), { dt }).ev.yawn
+    expect([yawn(0, 0.5), yawn(0.4, 0.1), yawn(0.5, 0.5), yawn(0, 0.4)]).toEqual([
+      true,
+      true,
+      undefined,
+      undefined,
+    ])
+  })
+
+  it('is over after a second and a half, tired no longer and ready to go on', () => {
+    const over = (t: number, tweak: (p: Pup) => void = () => {}) =>
+      stretch(
+        (p) => {
+          p.r.t = t
+          p.r.tired = true
+          tweak(p)
+        },
+        { dt: 0.5 },
+      )
+    const still = over(0.9)
+    expect([still.p.r.routine, still.p.r.tired, still.ev.woke]).toEqual([
+      'stretch',
+      true,
+      undefined,
+    ])
+    const up = over(1)
+    expect([up.p.r.routine, up.p.r.tired, up.ev.woke]).toEqual(['none', false, true])
+  })
+
+  it('after a nap it stays up a while, not if it was woken by the night', () => {
+    const woken = (nap: 'bed' | 'floor' | null, now = at(12)) =>
+      stretch(
+        (p) => {
+          p.r.t = 1
+          p.r.nap = nap
+          p.r.alone = 50
+          p.r.idle = 50
+        },
+        { dt: 0.5, now },
+      ).p.r
+    expect([woken('floor').alone, woken('floor').idle]).toEqual([0, 0])
+    expect([woken(null).alone, woken(null).idle]).toEqual([50.5, 50.5])
+    expect([woken('floor', at(23)).alone, woken('floor', at(23)).idle]).toEqual([0, 50.5])
+  })
+})
+
+describe('on its way to the bowl', () => {
+  const walkTo = (tweak: (p: Pup) => void, more: Partial<RoutineCtx> = { bowl: 1 }) =>
+    frame(
+      'toBowl',
+      (p) => {
+        p.r.target.copy(p.m.pos)
+        p.care = { ...p.care, hunger: 0.5 }
+        tweak(p)
+      },
+      more,
+    ).p
+
+  it('eats once there and settled, begs instead if it came to beg', () => {
+    expect(walkTo(() => {}).r.routine).toBe('eating')
+    const faced = (off: number) => walkTo((p) => (p.r.heading = off)).r.routine
+    expect([faced(0.07999999999999999), faced(0.0801)]).toEqual(['eating', 'toBowl'])
+    const settled = (yawRate: number) => walkTo((p) => (p.m.yawRate = yawRate)).r.routine
+    expect([settled(0.3), settled(0.31), settled(-0.31)]).toEqual(['eating', 'toBowl', 'toBowl'])
+    const begs = walkTo(
+      (p) => {
+        p.r.beg = true
+        p.m.yawRate = 2
+        p.r.begAgo = 5
+      },
+      { bowl: 0 },
+    )
+    expect([begs.r.routine, begs.r.begAgo, begs.m.pose, begs.m.poseDur]).toEqual([
+      'begging',
+      0,
+      'sit',
+      4,
+    ])
+  })
+
+  it('stops a beg for a bowl that was filled', () => {
+    expect(walkTo((p) => (p.r.beg = true)).r.beg).toBe(false)
+    expect(walkTo((p) => (p.r.beg = true), { bowl: 0 }).r.beg).toBe(true)
+  })
+
+  it('gives up when its bowl is empty and it is not begging, or there is no bowl', () => {
+    const stops = (tweak: (p: Pup) => void, more: Partial<RoutineCtx>) =>
+      walkTo((p) => {
+        p.m.goal = new THREE.Vector3(1, 0, 1)
+        p.m.face = 1
+        tweak(p)
+      }, more)
+    for (const p of [
+      stops(() => {}, { bowl: 0 }),
+      stops(() => {}, { bowl: 1, spots: { ...SPOTS, bowls: [] } }),
+    ]) {
+      expect([p.r.routine, p.m.goal, p.m.face]).toEqual(['none', null, null])
+    }
+    expect(stops((p) => (p.r.beg = true), { bowl: 0 }).r.routine).not.toBe('none')
+  })
+
+  it('stands up to walk', () => {
+    expect(walkTo((p) => setPose(p.m, 'sit', 99)).m.pose).toBe('stand')
+    expect(walkTo((p) => (p.m.poseT = 5)).m.poseT).toBe(5)
+  })
+})
+
+describe('eating and begging', () => {
+  const eat = (
+    tweak: (p: Pup) => void,
+    more: Partial<RoutineCtx> = { bowl: 1 },
+    opts: { dt?: number } = {},
+  ) => frame('eating', tweak, more, opts)
+
+  it('stops for a call or a trick, even when still on its feet or without a goal', () => {
+    const stops = (tweak: (p: Pup) => void) => eat(tweak).p.r.routine
+    expect([
+      stops((p) => (p.m.goal = new THREE.Vector3(1, 0, 1))),
+      stops((p) => setPose(p.m, 'sit', 99)),
+      stops(() => {}),
+    ]).toEqual(['none', 'none', 'eating'])
+  })
+
+  it('turns to its bowl and leans over it', () => {
+    const { p } = eat((q) => (q.r.heading = 1))
+    expect(p.m.face).toBeCloseTo(0.8)
+    expect(p.m.bowGoal).toBe(0.6)
+  })
+
+  it('is fed when the last of the bowl goes, and not before', () => {
+    const left = (bowl: number, dt: number) => eat(() => {}, { bowl }, { dt }).ev
+    expect(left(2e-9, 4e-9)).toMatchObject({ bowl: 0, fed: true })
+    expect(left(3e-9, 4e-9).fed).toBeUndefined()
+    expect(left(0.5, 0.5).bowl).toBe(0.375)
+  })
+
+  it('goes back to the bowl for a full one, hungry', () => {
+    const { p } = frame(
+      'begging',
+      (q) => {
+        setPose(q.m, 'sit', 99)
+        q.r.beg = true
+        q.care = { ...q.care, hunger: 0.5 }
+      },
+      { bowl: 1 },
+    )
+    expect([p.r.routine, p.m.pose, p.r.beg]).toEqual(['toBowl', 'stand', false])
+  })
+
+  it('begs sitting four seconds, then gives it up', () => {
+    const begs = (t: number, tweak: (p: Pup) => void = () => {}) =>
+      frame(
+        'begging',
+        (p) => {
+          setPose(p.m, 'sit', 99)
+          p.care = { ...p.care, hunger: 0.5 }
+          p.r.t = t
+          p.r.begAgo = 5
+          tweak(p)
+        },
+        { bowl: 0 },
+        { dt: 0.5 },
+      ).p
+    expect(begs(3.4).r.routine).toBe('begging')
+    const over = begs(3.5)
+    expect([over.r.routine, over.r.begAgo]).toEqual(['none', 0])
+    expect(begs(0, (p) => setPose(p.m, 'stand')).r.routine).toBe('none')
+  })
+})
+
+describe('on its way to the mud', () => {
+  const walk = (tweak: (p: Pup) => void = () => {}, more: Partial<RoutineCtx> = {}) =>
+    frame(
+      'toMud',
+      (p) => {
+        p.r.target.copy(p.m.pos)
+        tweak(p)
+      },
+      more,
+    ).p
+
+  it('stamps about in it once there and facing it', () => {
+    expect(walk().r.routine).toBe('splashing')
+    expect(walk((p) => (p.r.heading = 1)).r.routine).toBe('toMud')
+    expect(walk((p) => setPose(p.m, 'sit', 99)).m.pose).toBe('stand')
+    expect(walk((p) => (p.m.poseT = 5)).m.poseT).toBe(5)
+  })
+
+  it('gives it up for a meal it is hungry for, or sleepy, or when the other set off first', () => {
+    const stops = (tweak: (p: Pup) => void, more: Partial<RoutineCtx> = {}) => {
+      const p = walk((q) => {
+        q.m.goal = new THREE.Vector3(1, 0, 1)
+        tweak(q)
+      }, more)
+      return [p.r.routine, p.m.goal]
+    }
+    const other = standing(0, 0, 0, 'toMud')
+    expect(stops((p) => (p.care = { ...p.care, hunger: 0.5 }), { bowl: 1 })).toEqual(['none', null])
+    expect(stops((p) => (p.care = { ...p.care, energy: 0.1 }))).toEqual(['none', null])
+    expect(stops(() => {}, { peer: other, place: 1 })).toEqual(['none', null])
+    expect(stops(() => {}, { peer: other, place: 0 })[0]).toBe('toMud')
+    expect(stops(() => {}, { peer: standing(0, 0, 0, 'none'), place: 1 })[0]).toBe('toMud')
+  })
+})
+
+describe('in the mud', () => {
+  const splash = (
+    tweak: (p: Pup) => void = () => {},
+    more: Partial<RoutineCtx> = {},
+    opts: { dt?: number } = {},
+  ) =>
+    frame(
+      'splashing',
+      (p) => {
+        p.r.heading = 0.5
+        p.m.bowGoal = 0.1
+        tweak(p)
+      },
+      more,
+      opts,
+    ).p
+
+  it('stops for a call or a trick, but not for rolling or digging as it chose', () => {
+    const stops = (tweak: (p: Pup) => void) => {
+      const p = splash((q) => {
+        q.m.face = 1
+        tweak(q)
+      })
+      return [p.r.routine, p.m.face]
+    }
+    expect(stops((p) => (p.m.goal = new THREE.Vector3(1, 0, 1)))).toEqual(['none', null])
+    expect(stops((p) => setPose(p.m, 'sit', 99))).toEqual(['none', null])
+    expect(
+      stops((p) => {
+        setPose(p.m, 'roll')
+        p.r.wallow = 'roll'
+        p.r.t = 3
+      })[0],
+    ).toBe('splashing')
+    expect(
+      stops((p) => {
+        setPose(p.m, 'roll')
+        p.r.wallow = 'dig'
+        p.r.t = 3
+      })[0],
+    ).toBe('none')
+  })
+
+  it('stamps from foot to foot, sniffing at it, for 2.1 s', () => {
+    const stamp = (before: number, dt: number) => splash((p) => (p.r.t = before), {}, { dt })
+    // Turns a little to one side then the other every 0.7 s
+    expect(stamp(0, 0.35).m.face).toBeCloseTo(0.5 - 0.4)
+    expect(stamp(0.5, 0.3).m.face).toBeCloseTo(0.5 + 0.4)
+    expect(stamp(1, 0.5).m.face).toBeCloseTo(0.5 - 0.4)
+    // Bowing to it now and then
+    expect([stamp(0, 0.5).m.bowGoal, stamp(0, 0.1).m.bowGoal, stamp(0, 0.2).m.bowGoal]).toEqual([
+      0.45, 0, 0.45,
+    ])
+    expect(stamp(1.5, 0.5).r.wallow).toBeNull()
+    expect(stamp(1.6, 0.5).r.wallow).not.toBeNull()
+  })
+
+  it('then rolls or digs, as likely, and keeps its head down to dig', () => {
+    const pick = (random: number) => splash((p) => (p.r.t = 2.5), { random: () => random })
+    expect([pick(0.49).r.wallow, pick(0.5).r.wallow]).toEqual(['roll', 'dig'])
+    expect([pick(0.49).m.pose, pick(0.5).m.pose, pick(0.49).m.face]).toEqual(['roll', 'dig', null])
+    const spy = vi.spyOn(Math, 'random').mockReturnValue(0.9)
+    try {
+      expect(pick(0.1).r.wallow).toBe('roll')
+    } finally {
+      spy.mockRestore()
+    }
+    const digging = splash((p) => {
+      p.r.t = 3
+      p.r.wallow = 'dig'
+      setPose(p.m, 'dig')
+    })
+    const rolling = splash((p) => {
+      p.r.t = 3
+      p.r.wallow = 'roll'
+      setPose(p.m, 'roll')
+    })
+    expect([digging.m.bowGoal, rolling.m.bowGoal]).toEqual([0.35, 0.1])
+  })
+
+  it('comes out when it is done, trotting back to where it set off from', () => {
+    const p = splash(
+      (q) => {
+        q.r.t = 3
+        q.r.wallow = 'roll'
+        q.r.mudAgo = 50
+        q.r.from.set(1, 0, 2)
+      },
+      { clamp: noEdge },
+    )
+    expect([p.r.routine, p.r.mudAgo, p.m.goal?.x, p.m.goal?.z, p.m.next]).toEqual([
+      'none',
+      0,
+      1,
+      2,
+      'trot',
+    ])
+  })
+})
+
+describe('on its way to the garden', () => {
+  it('stands up to walk, and squats once there', () => {
+    const walk = (tweak: (p: Pup) => void) =>
+      frame('toGarden', (p) => {
+        p.r.target.copy(p.m.pos)
+        tweak(p)
+      }).p
+    expect(walk(() => {}).r.routine).toBe('relieving')
+    expect(walk((p) => setPose(p.m, 'sit', 99)).m.pose).toBe('stand')
+    expect(walk((p) => (p.m.poseT = 5)).m.poseT).toBe(5)
+    expect(walk((p) => p.r.target.set(3, 0, 3)).r.routine).toBe('toGarden')
+  })
+})
+
+describe('squatting', () => {
+  const squat = (tweak: (p: Pup) => void = () => {}, opts: { dt?: number } = {}) =>
+    frame(
+      'relieving',
+      (p) => {
+        p.r.relieved = true
+        p.m.bowGoal = 0.7
+        tweak(p)
+      },
+      { clamp: noEdge },
+      opts,
+    )
+
+  it('leaves what it left a little behind it, outside the garden only', () => {
+    const first = (inGarden: boolean) =>
+      frame(
+        'relieving',
+        (p) => {
+          p.m.heading = 1
+          p.m.pos.set(2, 0, 3)
+          p.r.inGarden = inGarden
+          p.r.kind = 'poop'
+        },
+        { clamp: noEdge },
+      ).ev
+    const mess = first(false).mess!
+    expect([mess.kind, mess.x, mess.z]).toEqual([
+      'poop',
+      expect.closeTo(2 - Math.sin(1) * 0.33, 5),
+      expect.closeTo(3 - Math.cos(1) * 0.33, 5),
+    ])
+    expect(first(true).mess).toBeUndefined()
+  })
+
+  it('squats lower for a poop than a pee, hunched over', () => {
+    const kind = (k: 'pee' | 'poop') => squat((p) => (p.r.kind = k)).p.m
+    expect([kind('pee').sitGoal, kind('pee').bowGoal]).toEqual([0.5, 0])
+    expect([kind('poop').sitGoal, kind('poop').bowGoal]).toEqual([0.75, 0.3])
+  })
+
+  it('takes three seconds, then walks a few steps on', () => {
+    const at = (t: number) =>
+      squat(
+        (p) => {
+          p.r.t = t
+          p.m.sitGoal = 0.5
+        },
+        { dt: 0.5 },
+      ).p
+    const still = at(2.4)
+    expect([still.r.routine, still.m.sitGoal]).toEqual(['relieving', 0.5])
+    const done = at(2.5)
+    expect([done.r.routine, done.m.sitGoal, done.m.bowGoal]).toEqual(['none', 0, 0])
+    expect(done.m.goal).not.toBeNull()
+  })
+
+  it('walks off to the side that leaves what it did in view', () => {
+    const facing = SPOTS.garden.facing
+    const away = (turn: number) => {
+      const { p } = squat(
+        (q) => {
+          q.r.t = 2.5
+          q.m.heading = facing + turn
+          q.m.pos.set(0.12, 0, -0.12)
+        },
+        { dt: 0.5 },
+      )
+      return [p.m.goal!.x, p.m.goal!.z]
+    }
+    const to = (heading: number) => [
+      0.12 + Math.sin(heading) * 0.45,
+      -0.12 + Math.cos(heading) * 0.45,
+    ]
+    expect(away(0)).toEqual(to(facing - 0.9).map((v) => expect.closeTo(v, 5)))
+    expect(away(1)).toEqual(to(facing + 1 + 0.9).map((v) => expect.closeTo(v, 5)))
+    expect(away(-1)).toEqual(to(facing - 1 - 0.9).map((v) => expect.closeTo(v, 5)))
+  })
+
+  it('stops short for a call or a trick', () => {
+    const stops = (tweak: (p: Pup) => void) => {
+      const { p } = squat((q) => {
+        q.m.sitGoal = 0.5
+        tweak(q)
+      })
+      return [p.r.routine, p.m.sitGoal, p.m.bowGoal]
+    }
+    expect(stops((p) => (p.m.goal = new THREE.Vector3(1, 0, 1)))).toEqual(['none', 0, 0])
+    expect(stops((p) => setPose(p.m, 'sit', 99))).toEqual(['none', 0, 0])
+  })
+})
+
+describe('on the scale', () => {
+  const { scale } = SPOTS
+  const toScale = (tweak: (p: Pup) => void = () => {}) =>
+    frame('toScale', (p) => {
+      p.m.pos.set(scale.center.x, 0, scale.center.z)
+      p.m.heading = scale.facing - 1.2
+      p.r.weigh = true
+      tweak(p)
+    })
+
+  it('steps on it once there and side on, weighed then and no longer asked for', () => {
+    const { p, ev } = toScale()
+    expect([p.r.routine, p.r.weigh, ev.weighed]).toEqual(['onScale', false, true])
+    const turning = toScale((q) => (q.m.heading = 0))
+    expect([turning.p.r.routine, turning.p.r.weigh, turning.ev.weighed]).toEqual([
+      'toScale',
+      true,
+      undefined,
+    ])
+    expect(toScale((q) => setPose(q.m, 'sit', 99)).p.m.pose).toBe('stand')
+    expect(toScale((q) => (q.m.poseT = 5)).p.m.poseT).toBe(5)
+  })
+
+  const weigh = (tweak: (p: Pup) => void, opts: { dt?: number } = {}) =>
+    frame('onScale', tweak, { clamp: noEdge }, opts).p
+
+  it('is taken off it by a call or a trick', () => {
+    const stops = (tweak: (p: Pup) => void) => {
+      const p = weigh((q) => {
+        q.m.face = 1
+        tweak(q)
+      })
+      return [p.r.routine, p.m.face]
+    }
+    expect(stops((p) => (p.m.goal = new THREE.Vector3(1, 0, 1)))).toEqual(['none', null])
+    expect(stops((p) => setPose(p.m, 'sit', 99))).toEqual(['none', null])
+    expect(weigh(() => {}).r.routine).toBe('onScale')
+  })
+
+  it('stands there three seconds, then steps off ahead', () => {
+    const off = (t: number) =>
+      weigh(
+        (p) => {
+          p.r.t = t
+          p.m.heading = 1
+          p.m.pos.set(0.12, 0, -0.12)
+        },
+        { dt: 0.5 },
+      )
+    expect(off(2.4).r.routine).toBe('onScale')
+    const done = off(2.5)
+    expect(done.r.routine).toBe('none')
+    expect(done.m.goal!.x).toBeCloseTo(0.12 + Math.sin(1) * 0.55)
+    expect(done.m.goal!.z).toBeCloseTo(-0.12 + Math.cos(1) * 0.55)
+  })
+})
+
+describe('held still for its coat', () => {
+  it.each(['bathing', 'brushing'] as const)('%s: it stands, with nowhere to go', (routine) => {
+    const { p } = frame(routine, (q) => {
+      q.m.goal = new THREE.Vector3(1, 0, 1)
+      q.m.face = 1
+      q.m.sitGoal = q.m.bowGoal = 1
+      setPose(q.m, 'sit', 99)
+    })
+    expect([p.m.goal, p.m.face, p.m.sitGoal, p.m.bowGoal, p.m.pose]).toEqual([
+      null,
+      null,
+      0,
+      0,
+      'stand',
+    ])
+    expect(frame(routine, (q) => (q.m.poseT = 5)).p.m.poseT).toBe(5)
   })
 })
 
