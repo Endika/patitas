@@ -26,6 +26,7 @@ export function separate(
   scale: ScaleClear | null = null,
 ): void {
   keepApart(states, bodies, clamp, fixed, dt, scale)
+  // Stryker disable next-line EqualityOperator: the extra pass has no j after it
   for (let i = 0; i < states.length; i++)
     for (let j = i + 1; j < states.length; j++) {
       const a = states[i]!.goal,
@@ -39,6 +40,7 @@ function spread(a: Vec3, b: Vec3, clamp?: ClampTo) {
   const dx = b.x - a.x,
     dz = b.z - a.z,
     d = Math.hypot(dx, dz)
+  // Stryker disable next-line EqualityOperator: at exactly GOAL_SPACE the half-push is 0
   if (d >= GOAL_SPACE) return
   const nx = d > 1e-6 ? dx / d : 1,
     nz = d > 1e-6 ? dz / d : 0,
@@ -46,7 +48,9 @@ function spread(a: Vec3, b: Vec3, clamp?: ClampTo) {
   const movedA = move(a, -nx * half, -nz * half, clamp),
     movedB = move(b, nx * half, nz * half, clamp)
   const left = GOAL_SPACE - Math.hypot(b.x - a.x, b.z - a.z)
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: what is left here is rounding dust, moving it changes nothing
   if (left <= 1e-9) return
+  // Stryker disable next-line EqualityOperator: the goals only move equally far by floating-point coincidence, and then either may take the rest
   if (movedA >= movedB) move(a, -nx * left, -nz * left, clamp)
   else move(b, nx * left, nz * left, clamp)
 }
@@ -81,10 +85,13 @@ export function inTheWay(
     l2 = lx * lx + lz * lz
   let best = -1,
     nearest = Infinity
+  // Stryker disable next-line EqualityOperator: past the last puppy `free` has no entry, so it is skipped
   for (let i = 0; i < states.length; i++) {
     if (i === chaser || !free[i]) continue
+    // Stryker disable next-line EqualityOperator: a fourth index gives the rump again, which cannot win twice
     for (let k = 0; k < SPHERES; k++) {
       const s = sphereAt(bodies[i]!, k),
+        // Stryker disable next-line EqualityOperator: at a line of exactly 1e-6 either u moves the distance by less than that
         u = l2 > 1e-12 ? Math.max(0, Math.min(1, ((s.x - c.x) * lx + (s.z - c.z) * lz) / l2)) : 1,
         off = Math.hypot(s.x - c.x - u * lx, s.z - c.z - u * lz) - s.r
       if (off > CORRIDOR) continue
@@ -132,6 +139,7 @@ export function claimBall(
   })
   let roll = random() * weights.reduce((a, b) => a + b, 0),
     best: number | null = null
+  // Stryker disable next-line EqualityOperator: the last weight always takes the roll below 0, bar rounding
   for (let k = 0; k < chasers.length; k++) {
     best = chasers[k]!
     roll -= weights[k]!

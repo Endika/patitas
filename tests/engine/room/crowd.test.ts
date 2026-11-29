@@ -174,6 +174,59 @@ describe('separate', () => {
   })
 })
 
+describe('separate goals', () => {
+  /** Two puppies far apart, so only their goals meet; returns the goals after the pass. */
+  function spread(a: [number, number], b: [number, number], clamp?: ClampTo) {
+    const ms = [createMotionState(), createMotionState()]
+    ms[0]!.pos.set(0, 0, 5)
+    ms[1]!.pos.set(0, 0, -5)
+    ms[0]!.goal = new THREE.Vector3(a[0], 0, a[1])
+    ms[1]!.goal = new THREE.Vector3(b[0], 0, b[1])
+    separate(
+      ms,
+      ms.map((m) => placed(m)),
+      clamp,
+    )
+    return ms.map((m) => [m.goal!.x, m.goal!.z])
+  }
+
+  it.each([
+    ['along the line between them', [0, 0], [0.1, 0.1], [-0.1091, -0.1091], [0.2091, 0.2091]],
+    ['sideways when on the same spot', [1, 1], [1, 1], [0.775, 1], [1.225, 1]],
+    ['sideways when a hair apart', [0, 0], [0, 1e-6], [-0.225, 0], [0.225, 1e-6]],
+    ['not at all when far enough apart', [0, 0], [1, 0], [0, 0], [1, 0]],
+  ] as const)('moves goals %s', (_, a, b, wantA, wantB) => {
+    const [ga, gb] = spread([...a], [...b])
+    expect(ga![0]).toBeCloseTo(wantA[0], 3)
+    expect(ga![1]).toBeCloseTo(wantA[1], 3)
+    expect(gb![0]).toBeCloseTo(wantB[0], 3)
+    expect(gb![1]).toBeCloseTo(wantB[1], 3)
+  })
+
+  const atLeast0: ClampTo = (p) => {
+    p.x = Math.max(0, p.x)
+  }
+  const atMost01: ClampTo = (p) => {
+    p.x = Math.min(0.1, p.x)
+  }
+
+  it.each([
+    ['the first, along the line', atLeast0, [0, 0], [0.1, 0], [0, 0], [0.45, 0]],
+    ['the second, along the line', atMost01, [0, 0], [0.1, 0], [-0.35, 0], [0.1, 0]],
+    ['the first, slantwise', atLeast0, [0, 0], [0.1, 0.1], [0, -0.1091], [0.2581, 0.2581]],
+    ['the second, slantwise', atMost01, [0, 0], [0.1, 0.1], [-0.1581, -0.1581], [0.1, 0.2091]],
+  ] as const)(
+    'leaves the rest to the other when the edge holds %s',
+    (_, clamp, a, b, wantA, wantB) => {
+      const [ga, gb] = spread([...a], [...b], clamp)
+      expect(ga![0]).toBeCloseTo(wantA[0], 3)
+      expect(ga![1]).toBeCloseTo(wantA[1], 3)
+      expect(gb![0]).toBeCloseTo(wantB[0], 3)
+      expect(gb![1]).toBeCloseTo(wantB[1], 3)
+    },
+  )
+})
+
 const SHAPE = bodyShape(A)
 
 const placed = (m: MotionState, out: Body = createBody()) =>
@@ -249,6 +302,68 @@ describe('inTheWay', () => {
         ball,
       ),
     ).toBe(-1)
+  })
+})
+
+describe('inTheWay by geometry', () => {
+  /** A body of one sphere at (x, z), the other two far away. */
+  const bodyAt = (x: number, z: number, r: number): Body => {
+    const b = createBody()
+    Object.assign(b.head, { x, z, r })
+    for (const far of [b.chest, b.rump]) Object.assign(far, { x: 100, z: 100, r: 0.01 })
+    return b
+  }
+  function inWay(
+    chase: [number, number],
+    ball: [number, number],
+    ...others: [number, number, number][]
+  ) {
+    const chaser = createMotionState()
+    chaser.pos.set(chase[0], 0, chase[1])
+    const states = [chaser, ...others.map(() => createMotionState())]
+    return inTheWay(
+      states,
+      [bodyAt(100, 100, 0.01), ...others.map(([x, z, r]) => bodyAt(x, z, r))],
+      states.map(() => true),
+      0,
+      { x: ball[0], z: ball[1] },
+    )
+  }
+
+  it.each([
+    ['on the line', 2.5, 3, 0.1, 1],
+    ['a little to the side', 2.3, 3.15, 0.1, 1],
+    ['far to the side', 2.14, 3.27, 0.1, -1],
+    ['just past the ball', 4.15, 5.2, 0.1, 1],
+    ['far past the ball', 4.3, 5.4, 0.1, -1],
+    ['far behind the chaser', 0.7, 0.6, 0.1, -1],
+  ])('finds one %s of a chase from (1, 1) to (4, 5)', (_, x, z, r, want) => {
+    expect(inWay([1, 1], [4, 5], [x, z, r])).toBe(want)
+  })
+
+  it('counts a sphere whose edge is exactly the corridor away', () => {
+    expect(inWay([0, 0], [4, 0], [2, 0.45, 0.25])).toBe(1)
+  })
+
+  it('reaches only round the chaser when it is on the ball', () => {
+    expect(inWay([4, 5], [4, 5], [4.1, 5.1, 0.05])).toBe(1)
+    expect(inWay([4, 5], [4, 5], [6, 5, 0.1])).toBe(-1)
+  })
+
+  const big = [2.22, 2.96, 0.5] as const,
+    small = [2.4, 3.2, 0.05] as const,
+    bigBelow = [2.58, -3.44, 0.2] as const,
+    smallBelow = [2.28, -3.04, 0.05] as const
+  it.each([
+    ['nearest first', [3, 4], [big, small], 1],
+    ['nearest last', [3, 4], [small, big], 2],
+    ['one apiece', [3, 4], [small, small], 1],
+    ['nearest first, below', [3, -4], [bigBelow, smallBelow], 1],
+    ['nearest last, below', [3, -4], [smallBelow, bigBelow], 2],
+  ] as const)('takes the one whose edge is nearest the ball, %s', (_, ball, others, want) => {
+    expect(
+      inWay([0, 0], [...ball], ...others.map(([x, z, r]) => [x, z, r] as [number, number, number])),
+    ).toBe(want)
   })
 })
 
@@ -626,6 +741,69 @@ describe('claimBall', () => {
     expect(facing.f.task).toBe('chase')
     expect(away.f.task).toBe('free')
     expect(away.f.watch).toBe(true)
+  })
+
+  /** The winner among chasers at the given spots (energy 0.5 each), with a ball at `ball`. */
+  function claimAt(spots: [number, number][], ball: [number, number], random: () => number) {
+    const b: BallState = { ...createBall(), state: 'air' }
+    b.pos.set(ball[0], BALL_R, ball[1])
+    const dogs = spots.map(([x, z]) => puppy(x, z))
+    for (const p of dogs) p.f.task = 'chase'
+    return claimBall(
+      dogs.map((p) => p.f),
+      dogs.map((p) => p.m),
+      b,
+      { random, energies: spots.map(() => 0.5) },
+    )
+  }
+
+  it('races only below the race roll', () => {
+    expect(
+      claimAt(
+        [
+          [-0.5, 0],
+          [0.5, 0],
+        ],
+        [0, 1],
+        () => 0.29,
+      ),
+    ).toBeNull()
+    expect(
+      claimAt(
+        [
+          [-0.5, 0],
+          [0.5, 0],
+        ],
+        [0, 1],
+        () => 0.3,
+      ),
+    ).toBe(0)
+  })
+
+  it('weighs the distance to the ball wherever the puppies are', () => {
+    expect(
+      claimAt(
+        [
+          [4.1, 0],
+          [0, 0],
+        ],
+        [4, 0],
+        () => 0.5,
+      ),
+    ).toBe(0)
+  })
+
+  it('moves on to the next puppy when the roll lands exactly on a weight', () => {
+    expect(
+      claimAt(
+        [
+          [-0.5, 0],
+          [0.5, 0],
+        ],
+        [0, 1],
+        () => 0.5,
+      ),
+    ).toBe(1)
   })
 
   it('claims nothing when the ball is not loose', () => {
