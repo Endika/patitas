@@ -11,3 +11,5 @@ coverage/
 *.local
 .DS_Store
 Thumbs.db
+.stryker-tmp/
+reports/
