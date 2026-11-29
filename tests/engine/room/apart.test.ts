@@ -135,6 +135,21 @@ describe('keepApart', () => {
     expect(walker.goal).toBeNull()
   })
 
+  // Caught from a crowd run: the pair the edge turns after a first push that parts them
+  it('stops two walking into each other only when the first push cannot part them', () => {
+    const cam = fitCamera(createCamera(), 0.46),
+      a = at(0.5783019701265302, 0.3611759446144039, 16.66466907364821),
+      b = at(-0.45726676758649787, 0.20730025001251823, 1.8923494580506688)
+    a.goal = new THREE.Vector3(0.17523825403889276, 0, 0.5144774473012984)
+    b.goal = new THREE.Vector3(0.13397258775028192, 0, -0.03903548119049621)
+    a.yawRate = 1.6534151219598725
+    b.yawRate = 0.7388079681562586
+    once([a, b], { clamp: (p) => clampPlayTo(cam, p), dt: 1 / 60 })
+    // The first push parts them; a later one against the edge falls short, and they walk on
+    expect(a.goal).not.toBeNull()
+    expect(b.goal).not.toBeNull()
+  })
+
   it('slides two pinned against the edges of a narrow room apart a step a frame, never a jump', () => {
     const cam = fitCamera(createCamera(), 0.46)
     const clamp: ClampTo = (p) => clampPlayTo(cam, p)
@@ -506,6 +521,14 @@ describe('keepApart on a pair of walkers', () => {
     once([a, b])
     expect(a.pos.z).toBeLessThan(-0.001)
     expect(b.pos.z).toBeGreaterThan(0.001)
+  })
+
+  it('does not keep to the right for one walking away from a puppy that stands', () => {
+    const a = walking(at(0, 0, -Math.PI / 2), -3, 0),
+      b = at(0.4, 0, Math.PI / 2)
+    once([a, b])
+    // Only two walkers keep to their right: this one takes the way that moves them least
+    expect(a.pos.z).toBeLessThan(-0.02)
   })
 
   it('has two walking across each other stop, as far as each walks into the other', () => {
