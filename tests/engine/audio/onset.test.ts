@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createEars, hearLevel, levelOf } from '@/engine/audio/onset'
+import { createEars, hearLevel, levelOf, type Ears } from '@/engine/audio/onset'
 
 const STEP = 0.02
 
@@ -61,6 +61,38 @@ describe('hearLevel', () => {
     for (let t = 0; t < 120; t += STEP) if (hearLevel(ears, -40, STEP)) heard++
     expect(heard).toBe(1)
     expect(hearLevel(ears, -15, STEP)).toBe('noise')
+  })
+})
+
+describe('hearLevel at the edges', () => {
+  const heardAfter = (state: Partial<Ears>, db: number, dt: number) => {
+    const ears = { ...createEars(), floor: -60, ...state }
+    return hearLevel(ears, db, dt)
+  }
+
+  it('counts a rise of exactly 15 dB, and a level of exactly -50 dBFS', () => {
+    expect(heardAfter({}, -45, STEP)).toBe('noise')
+    expect(heardAfter({ floor: -65 }, -50, STEP)).toBe('noise')
+  })
+
+  it('counts a knock exactly one gap after the last, and keeps one exactly a call window old', () => {
+    expect(heardAfter({ t: 0.5, last: 0.5 }, -30, 0.25)).toBe('noise')
+    expect(heardAfter({ t: 13.75, last: 12, knocks: [10, 12] }, -30, 0.25)).toBe('call')
+  })
+
+  it('takes the first sound as the background, and hears the next one over it', () => {
+    const ears = createEars()
+    expect(hearLevel(ears, -60, STEP)).toBeNull()
+    expect(hearLevel(ears, -30, STEP)).toBe('noise')
+  })
+
+  it('follows the room in seconds: fast to a quiet sound, slowly while a knock is up', () => {
+    const quiet = { ...createEars(), floor: -60 }
+    hearLevel(quiet, -55, 1)
+    expect(quiet.floor).toBeCloseTo(-60 + 5 * (1 - Math.exp(-1 / 3)))
+    const loud = { ...createEars(), floor: -60 }
+    hearLevel(loud, -30, 1)
+    expect(loud.floor).toBeCloseTo(-60 + 30 * (1 - Math.exp(-1 / 20)))
   })
 })
 

@@ -31,6 +31,7 @@ export const createEars = (): Ears => ({
   t: 0,
   last: -Infinity,
   up: false,
+  // Stryker disable next-line ArrayDeclaration: a stale entry is dropped by the window filter before it counts
   knocks: [],
 })
 
