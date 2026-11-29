@@ -190,13 +190,8 @@ export function stepLocomotion(m: MotionState, legs: LegState[], dt: number): Bo
 
   const offRest = (L: LegState) =>
     restWorld(L.rig, tmp2, m.pos, m.heading).distanceTo(L.planted) > 0.025
-  let off = false,
-    swinging = false
-  for (const L of legs) {
-    swinging ||= L.swinging
-    if (!L.swinging && offRest(L)) off = true
-  }
-  m.active = m.speed > 0.03 || Math.abs(m.yawRate) > 0.15 || off || swinging
+  const legsBusy = legs.some((L) => L.swinging || offRest(L))
+  m.active = m.speed > 0.03 || Math.abs(m.yawRate) > 0.15 || legsBusy
   if (!m.goal && m.speed < 0.05) m.next = 'walk'
   if (m.active) {
     const g = GAITS[m.gait],
@@ -206,13 +201,11 @@ export function stepLocomotion(m: MotionState, legs: LegState[], dt: number): Bo
   }
   const g = GAITS[m.gait]
   legs.forEach((L, i) => {
-    const lp = (((m.phase + g.off[i]!) % 1) + 1) % 1
+    const lp = (m.phase + g.off[i]!) % 1
     const needStep = () => m.speed > 0.03 || Math.abs(m.yawRate) > 0.15 || offRest(L)
     if (m.active && lp >= g.duty && (L.swinging || needStep())) {
-      if (!L.swinging) {
-        L.swinging = true
-        L.from.copy(L.planted)
-      }
+      L.swinging = true
+      L.from.copy(L.planted)
       const s = (lp - g.duty) / (1 - g.duty)
       const ahead = ((1 - s) * (1 - g.duty)) / g.freq + g.duty / (2 * g.freq)
       tmp3.set(
@@ -243,7 +236,9 @@ export function stepLocomotion(m: MotionState, legs: LegState[], dt: number): Bo
     bob = 0.05 * Math.max(0, Math.cos(ph - Math.PI * 2 * 0.93)) ** 2 * k
     pitch = -0.14 * Math.sin(ph - Math.PI * 2 * 0.7) * k
   } else bob = (m.gait === 'trot' ? 0.01 : 0.006) * Math.cos(2 * ph) * k
-  m.sit = damp(m.sit, m.sitGoal, m.sitGoal > m.sit ? 9 : 4, dt)
+  // Stryker disable next-line EqualityOperator: with the goal equal to `sit` the rate cannot show
+  const sitRate = m.sitGoal > m.sit ? 9 : 4
+  m.sit = damp(m.sit, m.sitGoal, sitRate, dt)
   m.bow = damp(m.bow, m.bowGoal, 5, dt)
   const bobVel = (bob - m.bob) / Math.max(dt, 1e-3)
   m.bobAcc = clamp((bobVel - m.bobV) / Math.max(dt, 1e-3), -40, 40)
