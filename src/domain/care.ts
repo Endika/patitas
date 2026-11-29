@@ -195,6 +195,7 @@ export function comeBack(
 ): Care {
   const back = catchUp(care, breed, now, place, random)
   const lost = care.cleanliness - back.cleanliness - (messPenalty(back) - messPenalty(care))
+  // Stryker disable next-line EqualityOperator: at zero both branches give the same cleanliness
   if (lost <= 0) return back
   return { ...back, cleanliness: back.cleanliness + lost * (1 - ABSENCE_DIRT_SHOWN) }
 }
@@ -308,6 +309,7 @@ export const getHungry = (care: Care, seconds: number): Care => ({
 export function settle(care: Care, seconds: number): Care {
   const drift = (HAPPINESS_DRIFT_PER_HOUR * seconds) / 3600
   const happiness =
+    // Stryker disable next-line EqualityOperator: at one half both sides settle on one half
     care.happiness > 0.5
       ? Math.max(0.5, care.happiness - drift)
       : Math.min(0.5, care.happiness + drift)
