@@ -146,6 +146,7 @@ export const owns = (wallet: Wallet, id: Keepsake): boolean =>
 /** Whether `id` is the one in use in its slot; a collar is each puppy's, never the house's. */
 export function inUse(wallet: Wallet, id: Keepsake): boolean {
   const { slot, look } = itemOf(id).use!
+  // Stryker disable next-line ConditionalExpression,StringLiteral: a collar is never the decor's look either, so this only narrows the type
   if (slot === 'collar') return false
   return (slot === 'toy' ? wallet.toy : wallet.decor[slot]) === look
 }
