@@ -21,13 +21,15 @@ describe('idbStorage', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     globalThis.indexedDB = realIndexedDb
   })
 
   it('lists saved puppies ordered by adoption time after reopening', async () => {
     const first = await openGameStorage()
-    const late = puppyAt('Luna', 200)
-    const early = puppyAt('Kira', 100)
+    const late = { ...puppyAt('Luna', 200), id: 'a' }
+    const early = { ...puppyAt('Kira', 100), id: 'b' }
     await first.savePuppy(late)
     await first.savePuppy(early)
 
@@ -56,6 +58,21 @@ describe('idbStorage', () => {
     const raw = await openDB('patitas', 2)
     expect((await raw.get('puppies', older.id)).persona).toEqual(loaded!.persona)
     raw.close()
+  })
+
+  it('still lists puppies, with the traits it gave them, when saving those fails', async () => {
+    const { bath: _bath, social: _social, ...persona } = puppyAt('Luna', 1).persona
+    const older = { ...puppyAt('Luna', 200), id: 'a', persona }
+    const storage = await openGameStorage()
+    await storage.savePuppy(older as never)
+    await storage.savePuppy({ ...puppyAt('Kira', 100), id: 'b' })
+    vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+      throw new Error('no transaction')
+    })
+
+    const listed = await storage.listPuppies()
+    expect(listed.map((p) => p.name)).toEqual(['Kira', 'Luna'])
+    expect(listed[1]!.persona.bath).toBeDefined()
   })
 
   it('removes a puppy', async () => {
@@ -96,6 +113,9 @@ describe('idbStorage', () => {
     await first.saveWallet(wallet)
     await first.saveRoom({ inRoom: ['a'] })
 
+    const raw = await openDB('patitas', 2)
+    expect(await raw.get('meta', 'wallet')).toEqual(wallet)
+    raw.close()
     const reopened = await openGameStorage()
     expect(await reopened.loadWallet()).toEqual(wallet)
     expect(await reopened.loadRoom()).toEqual({ inRoom: ['a'] })
@@ -105,6 +125,9 @@ describe('idbStorage', () => {
     const first = await openGameStorage()
     expect(await first.loadSettings()).toBeUndefined()
     await first.saveSettings({ listen: true, explained: true })
+    const raw = await openDB('patitas', 2)
+    expect(await raw.get('meta', 'settings')).toEqual({ listen: true, explained: true })
+    raw.close()
     expect(await (await openGameStorage()).loadSettings()).toEqual({
       listen: true,
       explained: true,
@@ -168,6 +191,30 @@ describe('idbStorage', () => {
     await vi.waitFor(() => expect(blocked).toBe(1))
     old.close()
     expect((await opening).persistent).toBe(true)
+  })
+
+  it('by default waits quietly for the other tab, and reloads the page when asked to let go', async () => {
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+    const old = await openDB('patitas', 1, {
+      upgrade(db) {
+        db.createObjectStore('puppies', { keyPath: 'id' })
+        db.createObjectStore('meta')
+      },
+    })
+    const opening = openGameStorage()
+    old.close()
+    await opening
+    const next = await openDB('patitas', 3, { upgrade() {} })
+    expect(reload).toHaveBeenCalledTimes(1)
+    next.close()
+  })
+
+  it('lets go even where there is no page to reload', async () => {
+    vi.stubGlobal('location', undefined)
+    await openGameStorage()
+    const next = await openDB('patitas', 3, { upgrade() {} })
+    next.close()
   })
 
   it('lets go and reloads when another tab wants to upgrade', async () => {

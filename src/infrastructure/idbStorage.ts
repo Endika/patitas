@@ -35,6 +35,7 @@ export async function openGameStorage(hooks: StorageHooks = NO_HOOKS): Promise<G
           upgrading.createObjectStore('puppies', { keyPath: 'id' })
           upgrading.createObjectStore('meta')
         }
+        // Stryker disable next-line ConditionalExpression,EqualityOperator: upgrades only start from versions 0 and 1
         if (oldVersion < 2) upgrading.createObjectStore('care')
       },
       blocked: () => hooks.blocked(),
@@ -54,6 +55,7 @@ export async function openGameStorage(hooks: StorageHooks = NO_HOOKS): Promise<G
           const stored = await tx.store.getAll()
           const puppies = stored.map(withPersonaDefaults)
           await Promise.all([
+            // Stryker disable next-line MethodExpression,ConditionalExpression: rewriting unchanged puppies stores the same
             ...puppies.filter((p, i) => p !== stored[i]).map((p) => tx.store.put(p)),
             tx.done,
           ])
