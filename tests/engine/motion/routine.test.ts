@@ -40,6 +40,7 @@ import {
   RELIEF_TIME,
   letGo,
   routePlaces,
+  routeSpot,
   seePeer,
   relieveNow,
   SPLASH_TIME,
@@ -53,6 +54,7 @@ import {
   wallowing,
   type Routine,
   type RoutineCtx,
+  type RoutePlaces,
   type RoutineState,
 } from '@/engine/motion/routine'
 import { createDirt, meanDirt, mudDepth, stepDirt } from '@/engine/puppy/dirt'
@@ -535,6 +537,7 @@ describe('meals', () => {
     p.bowl = ev.bowl
     p.care = { ...ev.care, hunger: 0.2 }
     expect(keepsEating(p.r, p.care)).toBe(false)
+    expect(keepsEating(p.r, { ...p.care, hunger: 0.6 })).toBe(false)
     ev = play(p)
     expect(p.r.routine).toBe('none')
     // What it ate before it stopped still counts
@@ -986,6 +989,79 @@ describe('the other puppy', () => {
     letGo(a.r)
     expect(seePeer(seen, a.r, a.m, persona, true).busy).toBe(true)
     expect(seePeer(seen, a.r, a.m, persona, false).busy).toBe(false)
+  })
+
+  it('is free to be greeted five seconds after a touch, while it has no place to go', () => {
+    const a = pup(0, 0)
+    const persona = BREEDS.shiba.defaultPersona
+    const free = (ago: number) => {
+      a.r.touchedAgo = ago
+      return seePeer(createPeer(persona), a.r, a.m, persona, false).free
+    }
+    expect([free(4.9), free(5)]).toEqual([false, true])
+    goTo(a.m, 1, 1, { ...base, happy: 0, energy: 0, gait: 'walk' })
+    expect(free(60)).toBe(false)
+  })
+})
+
+describe('a fresh routine state', () => {
+  it('has nothing going on: no greeting, asking, mess or detour yet', () => {
+    expect(createRoutineState()).toMatchObject({
+      greetLead: false,
+      sniffT: -1,
+      answered: false,
+      peerWas: 'none',
+      toMudToo: false,
+      beg: false,
+      kind: 'pee',
+      inGarden: false,
+      relieved: false,
+      around: { x: NaN, z: NaN, side: 0 },
+      blocker: [{ x: 0, z: 0, r: 0 }],
+    })
+  })
+})
+
+describe('touch', () => {
+  it.each([
+    'settling',
+    'makingRoom',
+    'greeting',
+    'greeted',
+    'inviting',
+    'sparring',
+    'following',
+    'toBed',
+    'toGarden',
+    'toMud',
+    'toScale',
+  ] as const)('drops a walk or game that is only %s', (routine) => {
+    const p = pup(0, 0)
+    p.r.routine = routine
+    expect(touch(p.r)).toBe(false)
+    expect(p.r.routine).toBe('none')
+  })
+
+  it.each(['eating', 'toBowl', 'begging', 'onScale', 'splashing', 'relieving', 'bathing'] as const)(
+    'lets %s go on',
+    (routine) => {
+      const r = createRoutineState()
+      r.routine = routine
+      expect(touch(r)).toBe(false)
+      expect(r.routine).toBe(routine)
+    },
+  )
+
+  it('starts the next game asking again only for a game that ended, however it did', () => {
+    const r = createRoutineState()
+    r.routine = 'sparring'
+    r.playAgo = 50
+    touch(r)
+    expect(r.playAgo).toBe(0)
+    r.routine = 'toBed'
+    r.playAgo = 50
+    touch(r)
+    expect(r.playAgo).toBe(50)
   })
 })
 
@@ -1609,6 +1685,112 @@ describe('left alone by day', () => {
   })
 })
 
+describe('a bed moved', () => {
+  const moved = (routine: Routine, nap: RoutineState['nap']) => {
+    const p = pup(1, 1)
+    p.r.routine = routine
+    p.r.nap = nap
+    p.r.target.set(2, 0, 3)
+    followBed(p.r, [p.m.pos], 0.5, 0.25)
+    return [p.r.target.x, p.r.target.z, p.m.pos.x, p.m.pos.z]
+  }
+
+  it('carries the sleeper and sends the one on its way to the new place', () => {
+    expect(moved('sleeping', null)).toEqual([2.5, 3.25, 1.5, 1.25])
+    expect(moved('toBed', null)).toEqual([2.5, 3.25, 1, 1])
+  })
+
+  it('leaves alone one on the floor or doing anything else', () => {
+    expect(moved('sleeping', 'floor')).toEqual([2, 3, 1, 1])
+    expect(moved('toBed', 'floor')).toEqual([2, 3, 1, 1])
+    expect(moved('eating', null)).toEqual([2, 3, 1, 1])
+  })
+})
+
+describe('the piece a routine is about', () => {
+  const places = routePlaces(SPOTS2)
+  it.each([
+    ['toBowl', 'bowls', 1],
+    ['eating', 'bowls', 1],
+    ['begging', 'bowls', 1],
+    ['onScale', 'scale', 0],
+    ['toMud', 'mud', 0],
+    ['toGarden', 'garden', 0],
+  ] as const)('%s is about its %s', (routine, piece, place) => {
+    const r = createRoutineState()
+    r.routine = routine
+    const spot = piece === 'bowls' ? places.bowls[place] : places[piece]
+    expect(routeSpot(r, places, place)).toBe(spot)
+  })
+
+  it('relieving is about the garden only when it went there; the rest, about none', () => {
+    const r = createRoutineState()
+    r.routine = 'relieving'
+    expect(routeSpot(r, places, 0)).toBeNull()
+    r.inGarden = true
+    expect(routeSpot(r, places, 0)).toBe(places.garden)
+    r.routine = 'sleeping'
+    expect(routeSpot(r, places, 0)).toBeNull()
+    r.routine = 'toBowl'
+    expect(routeSpot(r, places, 7)).toBeNull()
+  })
+})
+
+describe('the route forgotten', () => {
+  const placesAt = (x: number) => {
+    const places = routePlaces(SPOTS)
+    places.bowls[0]!.center.set(x, 0, 0)
+    return places
+  }
+  const after = (routine: Routine, was: RoutePlaces | null, now: RoutePlaces | null) => {
+    const p = pup(0, 0)
+    p.r.routine = routine
+    forgetMovedRoute(p.r, p.m, was, now, 0)
+    return p.r.routine
+  }
+
+  it('is not for a piece that barely moved, but for one that moved, came or went', () => {
+    expect(after('toBowl', placesAt(0), placesAt(0.05))).toBe('toBowl')
+    expect(after('toBowl', placesAt(0), placesAt(0.06))).toBe('none')
+    expect(after('toBowl', placesAt(0), null)).toBe('none')
+    expect(after('toBowl', null, placesAt(0))).toBe('none')
+    expect(after('toBowl', null, null)).toBe('toBowl')
+  })
+
+  it('always ends a game, whatever moved', () => {
+    expect(after('sparring', null, null)).toBe('none')
+  })
+
+  it.each([
+    'none',
+    'sleeping',
+    'settling',
+    'stretch',
+    'bathing',
+    'brushing',
+    'toScale',
+    'splashing',
+  ] as const)('%s goes on as it was', (routine) => {
+    const p = pup(0, 0)
+    p.r.routine = routine
+    p.m.goal = new THREE.Vector3(1, 0, 1)
+    forgetRoute(p.r, p.m)
+    expect(p.r.routine).toBe(routine)
+    expect(p.m.goal).not.toBeNull()
+  })
+
+  it.each(['toBowl', 'eating', 'toBed', 'toMud', 'toGarden', 'onScale', 'greeting'] as const)(
+    '%s stops, to choose again',
+    (routine) => {
+      const p = pup(0, 0)
+      p.r.routine = routine
+      p.m.goal = new THREE.Vector3(1, 0, 1)
+      forgetRoute(p.r, p.m)
+      expect([p.r.routine, p.m.goal, p.m.face]).toEqual(['none', null, null])
+    },
+  )
+})
+
 describe('the screen turned', () => {
   /** A hungry puppy run until it is eating from a full bowl, in a room of its own. */
   const eating = () => {
@@ -1982,12 +2164,40 @@ describe('bedSlots', () => {
   })
 })
 
+describe('bedSlots turns', () => {
+  const beds = (facing: number, z0: number, dx: number, dz: number): Spots => {
+    const bed = (x: number, z: number) => ({
+      ...SPOTS.beds[0]!,
+      center: new THREE.Vector3(x, 0, z),
+      facing,
+    })
+    return { ...SPOTS, beds: [bed(0.3, z0), bed(0.3 + dx, z0 + dz)] }
+  }
+  const f = Math.PI / 4
+  // [facing, the first bed's depth, shift of the second bed, turn of the first, turn of the second]
+  it.each([
+    ['side by side', f, 0.2, Math.cos(f), -Math.sin(f), 0.25, 0.25],
+    ['one behind the other', f, 0.2, Math.sin(f), Math.cos(f), 0.9, 0.25],
+    ['just short of a hand behind', 0, 0, 0, 0.01, 0.25, 0.25],
+    ['just over a hand behind', 0, 0, 0, 0.0101, 0.9, 0.25],
+  ])('%s', (_name, facing, z0, dx, dz, first, second) => {
+    const [a, b] = bedSlots(beds(facing, z0, dx, dz))
+    expect(a!.heading).toBeCloseTo(facing - first)
+    expect(b!.heading).toBeCloseTo(facing + second)
+  })
+})
+
 describe('tuckIn', () => {
   it('starts a puppy already curled up asleep', () => {
     const p = pup(0, 0)
     tuckIn(p.r, p.m)
     expect([p.r.routine, p.m.pose, p.m.fk, p.m.sleepW]).toEqual(['sleeping', 'sleep', 1, 1])
-    expect(p.m.legPose[0]).toEqual(POSES.sleep.front)
+    expect(p.m.legPose.map((lp) => lp.slice(0, 3))).toEqual([
+      POSES.sleep.front,
+      POSES.sleep.front,
+      POSES.sleep.hind,
+      POSES.sleep.hind,
+    ])
   })
 })
 
