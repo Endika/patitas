@@ -1693,6 +1693,8 @@ function touching(a: Body, b: Body): boolean {
     for (let k = 0; k < SPHERES; k++) {
       const p = sphereAt(a, i),
         q = sphereAt(b, k)
+      // Stryker disable next-line EqualityOperator: two spheres are never exactly REACHED short of touching
+      // Stryker disable next-line EqualityOperator: two spheres are never exactly REACHED short of touching
       if (Math.hypot(p.x - q.x, p.z - q.z) < p.r + q.r + REACHED) return true
     }
   return false

@@ -51,6 +51,7 @@ import {
   touch,
   tuckIn,
   WEIGH_TIME,
+  walking,
   weighing,
   wallowing,
   type Peer,
@@ -3740,8 +3741,8 @@ describe('choosing what to do', () => {
       expect([mud.r.routine, mud.r.toMudToo]).toEqual(['following', true])
       const garden = follows('toGarden', () => {}, {}, [-0.5, -0.2])
       expect([garden.r.routine, garden.r.toMudToo]).toEqual(['following', false])
-      expect(follows('eating').r.routine).toBe('none')
-      expect(follows('eating').r.toMudToo).toBe(true)
+      expect(follows('eating', () => {}, {}, [-0.5, -0.2]).r.routine).toBe('none')
+      expect(follows('eating', () => {}, {}, [-0.5, -0.2]).r.toMudToo).toBe(true)
     })
 
     it('not for the mud straight after a roll of its own, and not unless curious and sociable', () => {
@@ -4067,6 +4068,10 @@ describe('being held, weighed, or just left', () => {
     [
       'at the place it follows to',
       (r: RoutineState) => Object.assign(r, { routine: 'following', there: true }),
+    ],
+    [
+      'on its way to its bed, to nap on the floor',
+      (r: RoutineState) => Object.assign(r, { routine: 'toBed', nap: 'floor' }),
     ],
     ['free', () => {}],
   ])('one %s is pushed about as ever', (_name, set) => {
@@ -4945,6 +4950,36 @@ describe('backing off, to the hair', () => {
   })
 })
 
+describe('walking', () => {
+  it.each([
+    'toBed',
+    'toBowl',
+    'toMud',
+    'toGarden',
+    'toScale',
+    'greeting',
+    'following',
+    'makingRoom',
+  ] as const)('is %s on its way, and not once there', (routine) => {
+    const r = createRoutineState()
+    r.routine = routine
+    expect(walking(r)).toBe(true)
+    r.there = true
+    expect(walking(r)).toBe(false)
+  })
+
+  it('is not eating, asleep or free', () => {
+    const r = createRoutineState()
+    const walks = (['none', 'eating', 'sleeping', 'greeted', 'sparring'] as const).map(
+      (routine) => {
+        r.routine = routine
+        return walking(r)
+      },
+    )
+    expect(walks).toEqual([false, false, false, false, false])
+  })
+})
+
 describe('bedSlots', () => {
   it('puts each puppy in the middle of its own bed, left first, inside the play area', () => {
     const [one] = bedSlots(SPOTS)
@@ -5057,6 +5092,15 @@ describe('stepAside', () => {
     expect(goal((x, z) => (x > 0.5 ? [0.4, 0] : [x, z]))).toEqual([0.4, 0])
     // None gets it 0.4 away, all equally far: the first stays (and is clamped again as it goes)
     expect(goal((x, z) => [x / 2, z / 2])).toEqual([0.15, 0])
+  })
+
+  it('turns off from the ball in both directions of the plane, not only along one', () => {
+    const m = createMotionState()
+    m.pos.set(0, 0, 0)
+    const blocked = (x: number, z: number): [number, number] =>
+      Math.abs(x - 0.36) < 1e-9 ? [0, 0] : [x, z]
+    stepAside(m, -0.6, -0.8, blocked)
+    expect([m.goal!.x, m.goal!.z]).toEqual([expect.closeTo(-0.2359, 3), expect.closeTo(0.552, 3)])
   })
 
   it('stands a puppy up to walk off', () => {
