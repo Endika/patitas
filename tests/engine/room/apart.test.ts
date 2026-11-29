@@ -5,7 +5,7 @@ import { BREEDS } from '@/domain/breeds'
 import { createMotionState, type MotionState } from '@/engine/motion/locomotion'
 import { setPose } from '@/engine/motion/poses'
 import { anatomy } from '@/engine/puppy/anatomy'
-import { APART_STEP, apartBy, keepApart, type ClampTo } from '@/engine/room/apart'
+import { APART_STEP, apartBy, keepApart, type ClampTo, type ScaleClear } from '@/engine/room/apart'
 import { bodyOf, bodyShape, createBody, sphereAt, SPHERES, type Body } from '@/engine/room/bodies'
 import { clampPlay, clampPlayTo, createCamera, fitCamera, playWorld } from '@/engine/room/camera'
 
@@ -145,6 +145,339 @@ describe('keepApart', () => {
       const [cx, cz] = clampPlay(cam, m.pos.x, m.pos.z)
       expect(Math.hypot(cx - m.pos.x, cz - m.pos.z)).toBeLessThan(1e-9)
     }
+  })
+})
+
+/** One `keepApart` call as the room runs it: bodies placed from the states, which are then moved. */
+function once(
+  states: MotionState[],
+  opts: { clamp?: ClampTo; pinned?: boolean[]; dt?: number; scale?: ScaleClear } = {},
+) {
+  const bodies = states.map((m) => placed(m))
+  keepApart(states, bodies, opts.clamp, opts.pinned ?? null, opts.dt ?? 0, opts.scale ?? null)
+  return bodies
+}
+
+describe('keepApart on the scale', () => {
+  const scale = (owner: MotionState, x = 0, z = 0, r = 0.55): ScaleClear => ({ owner, x, z, r })
+
+  it.each([
+    ['partly in, out in one frame', [0.52, 0], [0.55, 0]],
+    ['deep in, a step', [0.2, 0], [0.25, 0]],
+    ['off the centre of the circle', [0.3, -0.4], [0.3 + 0.03, -0.4 - 0.04]],
+  ] as const)('steps a puppy %s radially out of the circle', (_, [px, pz], [ex, ez]) => {
+    const owner = at(5, 5),
+      m = at(px + 1, pz + 2),
+      bodies = once([owner, m], { scale: scale(owner, 1, 2) })
+    expect(owner.pos.toArray()).toEqual([5, 0, 5])
+    expect(m.pos.x).toBeCloseTo(ex + 1, 9)
+    expect(m.pos.z).toBeCloseTo(ez + 2, 9)
+    expect(bodies[1]!.chest.x).toBeCloseTo(placed(m).chest.x, 9)
+  })
+
+  it('moves a puppy at the very centre of the circle along x', () => {
+    const owner = at(5, 5),
+      m = at(0, 0)
+    once([owner, m], { scale: scale(owner) })
+    expect(m.pos.x).toBeCloseTo(APART_STEP, 9)
+    expect(m.pos.z).toBe(0)
+  })
+
+  it('leaves alone a puppy outside the circle, and the owner inside it', () => {
+    const owner = at(0.1, 0.1),
+      m = at(0.56, 0)
+    once([owner, m], { scale: scale(owner) })
+    expect(owner.pos.toArray()).toEqual([0.1, 0, 0.1])
+    expect(m.pos.toArray()).toEqual([0.56, 0, 0])
+  })
+
+  it.each([
+    ['inside', [0.3, 0.7, 0.4], [0.3 * (0.55 / 0.5), 0.7, 0.4 * (0.55 / 0.5)]],
+    ['outside', [0.6, 0.7, 0.3], [0.6, 0.7, 0.3]],
+    ['at the centre', [0, 0.7, 0], [0.55, 0.7, 0]],
+  ] as const)('puts the goal of a walker back on the circle: %s', (_, g, e) => {
+    const owner = at(5, 5),
+      m = at(3, 3)
+    m.goal = new THREE.Vector3(g[0] + 1, g[1], g[2] + 2)
+    once([owner, m], { scale: scale(owner, 1, 2) })
+    expect(m.goal.x).toBeCloseTo(e[0] + 1, 9)
+    expect(m.goal.y).toBe(e[1])
+    expect(m.goal.z).toBeCloseTo(e[2] + 2, 9)
+  })
+
+  it('keeps the moved goal in the play area', () => {
+    const owner = at(5, 5),
+      m = at(3, 3)
+    m.goal = new THREE.Vector3(0.1, 0, 0)
+    once([owner, m], { scale: scale(owner), clamp: (p) => void (p.x = Math.min(p.x, 0.4)) })
+    expect(m.goal.x).toBeCloseTo(0.4, 9)
+  })
+
+  it('does not touch a puppy and a goal exactly on the circle, clamp or not', () => {
+    const owner = at(5, 5),
+      m = at(0.55, 0)
+    m.goal = new THREE.Vector3(0.55, 0, 0)
+    once([owner, m], { scale: scale(owner), clamp: (p) => void (p.x = Math.min(p.x, 0.4)) })
+    expect(m.pos.x).toBe(0.55)
+    expect(m.goal.x).toBe(0.55)
+  })
+
+  it('caps the step of every puppy, however many there are', () => {
+    const owner = at(5, 5),
+      crowd = [0, 1, 2, 3, 4].map((i) => at(10 * i, 0.1))
+    once([owner, ...crowd], { scale: scale(owner, 40, 0) })
+    expect(crowd[4]!.pos.z).toBeCloseTo(0.1 + APART_STEP, 9)
+  })
+})
+
+describe('keepApart on a pair', () => {
+  // Side by side the puppies need 0.444 between them (head against head)
+  const NEED = 0.444
+
+  it('moves each of two awake puppies half of the way, along the line between them', () => {
+    const a = at(0, 0),
+      b = at(0.4, 0)
+    once([a, b])
+    expect(a.pos.x).toBeCloseTo(-(NEED - 0.4) / 2, 3)
+    expect(b.pos.x).toBeCloseTo(0.4 + (NEED - 0.4) / 2, 3)
+    expect(a.pos.z).toBe(0)
+    expect(b.pos.z).toBe(0)
+  })
+
+  it('moves only the other when one is pinned', () => {
+    const a = at(0, 0),
+      b = at(0.4, 0)
+    once([a, b], { pinned: [true, false] })
+    expect(a.pos.x).toBe(0)
+    expect(b.pos.x).toBeCloseTo(NEED, 3)
+  })
+
+  it('moves only the other when one is asleep', () => {
+    const a = at(0, 0),
+      b = at(0.3, 0)
+    setPose(a, 'sleep')
+    once([a, b])
+    expect(a.pos.x).toBe(0)
+    expect(b.pos.x).toBeGreaterThan(0.3)
+    expect(clearance(placed(a), placed(b))).toBeGreaterThanOrEqual(-1e-5)
+  })
+
+  it('moves neither when both stay put', () => {
+    const a = at(0, 0),
+      b = at(0.1, 0)
+    setPose(a, 'sleep')
+    once([a, b], { pinned: [false, true] })
+    expect([a.pos.x, b.pos.x]).toEqual([0, 0.1])
+  })
+
+  it('leaves two puppies that do not touch where they are', () => {
+    const a = at(0, 0),
+      b = at(0.46, 0)
+    once([a, b])
+    expect([a.pos.x, b.pos.x]).toEqual([0, 0.46])
+  })
+
+  it('moves a puppy at most a step, and its body with it', () => {
+    const a = at(0, 0),
+      b = at(0.05, 0),
+      bodies = once([a, b], { pinned: [true, false] })
+    expect(b.pos.x).toBeCloseTo(0.05 + APART_STEP, 9)
+    expect(bodies[1]!.head.x).toBeCloseTo(placed(b).head.x, 9)
+  })
+
+  it('gives all the push to the one the edge does not hold', () => {
+    const edge: ClampTo = (p) => void (p.x = Math.max(p.x, 0)),
+      far: ClampTo = (p) => void (p.x = Math.min(p.x, 0.4))
+    const a = at(0, 0),
+      b = at(0.4, 0)
+    once([a, b], { clamp: edge })
+    expect(a.pos.x).toBe(0)
+    expect(b.pos.x).toBeCloseTo(NEED, 3)
+    const c = at(0, 0),
+      d = at(0.4, 0)
+    once([c, d], { clamp: far })
+    expect(d.pos.x).toBe(0.4)
+    expect(c.pos.x).toBeCloseTo(0.4 - NEED, 3)
+  })
+
+  it('slides the one against the edge along it, when the other is asleep', () => {
+    const sleeper = at(0, 0),
+      awake = at(0.3, 0)
+    setPose(sleeper, 'sleep')
+    once([sleeper, awake], { clamp: (p) => void (p.x = Math.min(p.x, 0.3)) })
+    expect(awake.pos.x).toBeCloseTo(0.3, 9)
+    expect(Math.abs(awake.pos.z)).toBeGreaterThan(0.01)
+  })
+})
+
+describe('keepApart on a pair of walkers', () => {
+  const walking = (m: MotionState, gx: number, gz: number) => {
+    m.goal = new THREE.Vector3(gx, 0, gz)
+    return m
+  }
+
+  it('has two walking into each other each keep to their right', () => {
+    const a = walking(at(0, 0, 0), 0, 3),
+      b = walking(at(0, 1.1, Math.PI), 0, -3)
+    once([a, b])
+    expect(a.pos.x).toBeLessThan(-0.01)
+    expect(b.pos.x).toBeGreaterThan(0.01)
+    expect(a.goal).not.toBeNull()
+    expect(b.goal).not.toBeNull()
+  })
+
+  it('has two walking the same way part straight apart', () => {
+    const a = walking(at(0, 0, 0), 0, 3),
+      b = walking(at(0, 0.7, 0), 0, 3)
+    once([a, b])
+    expect(a.pos.x).toBe(0)
+    expect(b.pos.x).toBe(0)
+    expect(b.pos.z - a.pos.z).toBeGreaterThan(0.7)
+  })
+})
+
+describe('keepApart on a walker and a puppy standing about', () => {
+  // Turned and off the origin, so no sum or sign of the geometry hides behind a zero
+  const H = 0.6,
+    ORIGIN = [1, 2] as const
+  /** The room's (x, z) of a point in the walker's own frame, z along its way. */
+  const world = (lx: number, lz: number): [number, number] => [
+    ORIGIN[0] + lx * Math.cos(H) + lz * Math.sin(H),
+    ORIGIN[1] - lx * Math.sin(H) + lz * Math.cos(H),
+  ]
+  /** Where `m` has moved to from (lx, lz), in the walker's frame. */
+  const movedFrom = (m: MotionState, lx: number, lz: number) => {
+    const [x, z] = world(lx, lz),
+      dx = m.pos.x - x,
+      dz = m.pos.z - z
+    return { x: dx * Math.cos(H) - dz * Math.sin(H), z: dx * Math.sin(H) + dz * Math.cos(H) }
+  }
+  const walker = (gx = 0, gz = 3) => {
+    const w = at(ORIGIN[0], ORIGIN[1], H),
+      [x, z] = world(gx, gz)
+    w.goal = new THREE.Vector3(x, 0, z)
+    return w
+  }
+  const idleAt = (lx: number, lz: number) => at(...world(lx, lz), H)
+
+  it.each([
+    ['right', 0.1],
+    ['left', -0.1],
+  ])("nudges a puppy in the walker's way to the %s, the side it stands on", (_, x) => {
+    const w = walker(),
+      idle = idleAt(x, 0.7),
+      from = w.pos.clone()
+    once([w, idle])
+    // The contact's normal (0.447, 0.894) plus the path's side (±1, 0), as a unit way: (±0.851, 0.526)
+    const d = movedFrom(idle, x, 0.7)
+    expect(d.x / d.z).toBeCloseTo(Math.sign(x) * 1.618, 2)
+    expect(w.pos.equals(from)).toBe(true)
+    expect(w.goal).not.toBeNull()
+    expect(clearance(placed(w), placed(idle))).toBeGreaterThanOrEqual(0)
+    expect(clearance(placed(w), placed(idle))).toBeLessThan(1e-4)
+  })
+
+  it("nudges one dead ahead to the walker's left, or to the right when the edge is there", () => {
+    const free = at(0, 0.7),
+      held = at(0, 0.7)
+    const cases: [MotionState, ClampTo | undefined][] = [
+      [free, undefined],
+      [held, (p) => void (p.x = Math.max(p.x, 0))],
+    ]
+    for (const [idle, clamp] of cases) {
+      const w = at(0, 0)
+      w.goal = new THREE.Vector3(0, 0, 3)
+      once([w, idle], { clamp })
+      // Along (∓0.707, 0.707): the normal (0, 1) plus the path's side
+      expect(Math.abs(idle.pos.x)).toBeCloseTo(idle.pos.z - 0.7, 9)
+      expect(w.goal).not.toBeNull()
+    }
+    expect(free.pos.x).toBeLessThan(0)
+    expect(held.pos.x).toBeGreaterThan(0)
+  })
+
+  it("nudges a lying puppy, whose body has spheres too far below the walker's to meet", () => {
+    const w = walker(),
+      idle = at(...world(0, 1.07), H + Math.PI)
+    idle.pose = 'lie'
+    once([w, idle])
+    expect(Math.abs(movedFrom(idle, 0, 1.07).x)).toBeGreaterThan(1e-4)
+    expect(w.goal).not.toBeNull()
+  })
+
+  it('does not nudge a puppy beside the walker: it is not in the way', () => {
+    const w = at(0, 0)
+    w.goal = new THREE.Vector3(0, 0, 3)
+    once([w, at(0.4, 0)])
+    expect(w.pos.x).toBeLessThan(-0.01)
+    expect(w.goal).not.toBeNull()
+  })
+
+  it('does not nudge a puppy that only a way through the walker or along its path would clear', () => {
+    // Lying level with the walker by a hair, head to head: the contact is dead sideways, so the
+    // way round on the edge's side is straight back at the walker, and forward is not allowed
+    const w = walker(),
+      idle = at(...world(0.372, 2e-7), H)
+    idle.pose = 'lie'
+    once([w, idle], {
+      clamp: (p) => {
+        const lx = (p.x - ORIGIN[0]) * Math.cos(H) - (p.z - ORIGIN[1]) * Math.sin(H)
+        if (lx > 0.372) {
+          p.x -= (lx - 0.372) * Math.cos(H)
+          p.z += (lx - 0.372) * Math.sin(H)
+        }
+      },
+    })
+    expect(w.goal).toBeNull()
+    expect(movedFrom(idle, 0.372, 2e-7).z).toBeLessThan(1e-4)
+    expect(w.pos.distanceTo(new THREE.Vector3(ORIGIN[0], 0, ORIGIN[1]))).toBeGreaterThan(1e-4)
+  })
+
+  it("leaves a puppy that the walker's body does not touch alone", () => {
+    const w = walker(),
+      idle = idleAt(0, 0.75),
+      from = idle.pos.clone()
+    once([w, idle])
+    expect(idle.pos.equals(from)).toBe(true)
+    expect(w.goal).not.toBeNull()
+  })
+
+  it('stops the walker when the puppy cannot be nudged clear in a step', () => {
+    const w = walker()
+    once([w, idleAt(0, 0.5)])
+    expect(w.goal).toBeNull()
+  })
+
+  it('stops a walker that has nowhere to go', () => {
+    const w = walker(0, 0)
+    once([w, idleAt(0.1, 0.65)])
+    expect(w.goal).toBeNull()
+  })
+
+  it('does not nudge a puppy behind a walker that is slanting away from it', () => {
+    const w = at(0, 0),
+      idle = at(0.02, -0.4)
+    w.goal = new THREE.Vector3(1, 0, 3)
+    once([w, idle])
+    expect(w.pos.length()).toBeGreaterThan(0.001)
+    expect(w.goal).not.toBeNull()
+  })
+
+  it('does not stop a walker that walks away from the puppy', () => {
+    const w = walker(),
+      from = w.pos.clone()
+    once([w, idleAt(0.05, -0.4)])
+    expect(w.goal).not.toBeNull()
+    expect(w.pos.equals(from)).toBe(false)
+  })
+})
+
+describe('keepApart in a row', () => {
+  it('goes round the pairs again when parting one pair pushed a puppy into the next', () => {
+    const row = [0, 0.4, 0.8].map((x) => at(x, 0))
+    once(row)
+    const gap = (i: number) => clearance(placed(row[i]!), placed(row[i + 1]!))
+    expect(Math.min(gap(0), gap(1))).toBeGreaterThan(-0.001)
   })
 })
 
