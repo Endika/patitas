@@ -7,14 +7,12 @@ import { createCare, type Care } from '@/domain/care'
 import type { Anatomy } from '@/engine/puppy/anatomy'
 import { dirtRest, meanDirt, type DirtRest } from '@/engine/puppy/dirt'
 import { buildPuppyGeometry } from '@/engine/puppy/geometry'
+import { createBath, createBathLayer, DROP_MAX } from '@/engine/room/bath'
 import {
   bathReach,
   bathSpheres,
   beginBath,
-  createBath,
-  createBathLayer,
   createCoat,
-  DROP_MAX,
   endBath,
   flushCoat,
   FOAM_MAX,
@@ -28,7 +26,7 @@ import {
   type BathReach,
   type CoatTouch,
   type Coat,
-} from '@/engine/room/bath'
+} from '@/engine/room/bath-logic'
 import { createCamera } from '@/engine/room/camera'
 import { raySphere } from '@/engine/room/input'
 

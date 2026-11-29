@@ -10,16 +10,16 @@ import { buildPuppyGeometry } from '@/engine/puppy/geometry'
 import { createMotionState } from '@/engine/motion/locomotion'
 import { rubCoat, type BathZone } from '@/engine/puppy/view'
 import { createCamera } from '@/engine/room/camera'
+import { createBath } from '@/engine/room/bath'
 import {
   bathReach,
   beginBath,
-  createBath,
   createCoat,
   stepBath,
   type BathReach,
   type Coat,
   type CoatTouch,
-} from '@/engine/room/bath'
+} from '@/engine/room/bath-logic'
 import {
   beginBrush,
   createBrush,
