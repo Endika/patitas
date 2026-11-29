@@ -5,14 +5,8 @@ import { BREEDS } from '@/domain/breeds'
 import { catchUp, cleanMess, createCare, type Mess } from '@/domain/care'
 import { cameraPosition, clampPlay, createCamera, fitCamera } from '@/engine/room/camera'
 import { computeSpots, furnitureObstacles, inMud, type Spots } from '@/engine/room/furniture'
-import {
-  CLEAN_TIME,
-  createMessLayer,
-  HIT_PX,
-  messLocal,
-  messWorld,
-  placeAccident,
-} from '@/engine/room/messes'
+import { createMessLayer } from '@/engine/room/messes'
+import { CLEAN_TIME, HIT_PX, messLocal, messWorld, placeAccident } from '@/engine/room/messes-logic'
 
 const HOUR = 3_600_000
 const W = 400
