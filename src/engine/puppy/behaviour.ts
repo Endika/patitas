@@ -447,12 +447,11 @@ function idleGaze(
     if (M.pose === 'stand' && random() < 0.12 * P.cuddly)
       setPose(M, 'sit', 2.5 + random() * 3, { pose: 'lie', dur: 6 + random() * 6 })
     if (random() < 0.06) s.yawnT = YAWN
-    if (r > 0.82 - 0.1 * P.curious && r < 0.92) s.sniffT = 2.2
-    else if (r >= 0.92 - 0.06 * P.curious) {
+    if (r >= 0.92) {
       s.tilt = random() < 0.5 ? 0.36 : -0.36
       s.tiltT = 1.3
       s.perk = 1
-    }
+    } else if (r > 0.82 - 0.1 * P.curious) s.sniffT = 2.2
   }
   return target.copy(s.idleCam ? camera : s.idle)
 }
