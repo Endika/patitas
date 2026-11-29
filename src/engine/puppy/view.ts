@@ -69,14 +69,8 @@ import {
   type CoatTouch,
   type Coat,
 } from '@/engine/room/bath-logic'
-import {
-  beginBrush,
-  createBrush,
-  endBrush,
-  grainOf,
-  stepBrush,
-  type Brush,
-} from '@/engine/room/brush'
+import { createBrush, grainOf } from '@/engine/room/brush'
+import { beginBrush, endBrush, stepBrush, type Brush } from '@/engine/room/brush-logic'
 import { bodyOf, bodyShape, createBody, type Body, type BodyShape } from '@/engine/room/bodies'
 import type { ClampTo, ScaleClear } from '@/engine/room/apart'
 import { cameraPosition, clampPlay, clampPlayTo, playAxes } from '@/engine/room/camera'
