@@ -12,6 +12,7 @@ export function needsBeat<V>(
   of: (v: V) => PuppyNeeds,
   same: (told: PuppyNeeds, v: V) => boolean,
 ): (views: readonly V[], dt: number) => PuppyNeeds[] {
+  // Stryker disable next-line ArrayDeclaration: any start is rebuilt on the first call, for an empty room into an equal empty array
   let needs: PuppyNeeds[] = []
   let t = 0
   return (views, dt) => {

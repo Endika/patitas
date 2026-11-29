@@ -91,6 +91,7 @@ export function useGame(
     }
   }, [openStorage, now])
 
+  // Stryker disable ArrayDeclaration: these callbacks read only refs, setState and other stable callbacks, so their dependency lists are never stale
   const adopt = useCallback(async (input: { name: string; breedId: BreedId }) => {
     const s = storage.current!
     const adoption = await adoptPuppy(s, input, { now: Date.now, random: Math.random })
@@ -127,6 +128,7 @@ export function useGame(
   /** Changes the wallet as `change` says, unless it says no; saved in the background. */
   const change = useCallback((next: (w: Wallet) => Wallet | null) => {
     const s = storage.current
+    // Stryker disable next-line LogicalOperator: the storage and the wallet are set together, so both are missing or both there
     const changed = s && wallet.current && next(wallet.current)
     if (!changed) return false
     wallet.current = changed
@@ -138,6 +140,7 @@ export function useGame(
   const spend = useCallback((id: Consumable) => change((w) => spendOne(w, id)), [change])
   const putToUse = useCallback((id: Keepsake) => void change((w) => choose(w, id)), [change])
 
+  // Stryker restore ArrayDeclaration
   const earnFor = useCallback(
     (deed: Deed) => {
       let gained = 0
@@ -151,6 +154,7 @@ export function useGame(
     [change, now],
   )
 
+  // Stryker disable ArrayDeclaration: these callbacks read only refs, setState and other stable callbacks, so their dependency lists are never stale
   /** Saves the puppy `id` as `change` leaves it. */
   const changePuppy = useCallback(async (id: string, change: (p: Puppy) => Puppy) => {
     const s = storage.current!
@@ -159,6 +163,7 @@ export function useGame(
     const changed = change(puppy)
     await s.savePuppy(changed)
     setState(
+      // Stryker disable next-line ConditionalExpression: a puppy is only changed once loaded, when `prev` is never null
       (prev) => prev && { ...prev, puppies: prev.puppies.map((p) => (p.id === id ? changed : p)) },
     )
   }, [])
@@ -173,12 +178,15 @@ export function useGame(
 
   const settle = useCallback((change: Partial<Settings>) => {
     const s = storage.current
+    // Stryker disable next-line LogicalOperator: the storage and the settings are set together, so both are missing or both there
     if (!s || !settings.current) return
     const next = { ...settings.current, ...change }
     settings.current = next
     setState((prev) => prev && { ...prev, settings: next })
     s.saveSettings(next).catch(() => {})
   }, [])
+
+  // Stryker restore ArrayDeclaration
 
   return {
     settle,

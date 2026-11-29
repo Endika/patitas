@@ -12,9 +12,11 @@ export function useFleeting<T>(value: T | null, ms: number): T | null {
     setGone(null)
   }
   useEffect(() => {
+    // Stryker disable next-line ConditionalExpression: a timer for null only sets `gone` to the null it already is
     if (value === null) return
     const timer = setTimeout(() => setGone(() => value), ms)
     return () => clearTimeout(timer)
   }, [value, ms])
+  // Stryker disable next-line ConditionalExpression: for a null value both sides give null
   return value !== null && value !== gone ? value : null
 }

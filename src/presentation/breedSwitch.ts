@@ -14,6 +14,7 @@ export interface BreedSwitchPorts<G> {
 export function createBreedSwitch<G>(ports: BreedSwitchPorts<G>) {
   let wanted: BreedId | null = null
   let shown: BreedId | null = null
+  // Stryker disable next-line BooleanLiteral: `failed` only matters once something is wanted, and `show` clears it first
   let failed = false
   let stopped = false
 
