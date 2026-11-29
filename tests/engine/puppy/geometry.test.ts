@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { beforeAll, describe, expect, it } from 'vitest'
+import { slow } from '../../slow'
 import type * as THREE from 'three'
 import { BREEDS, type BreedId } from '@/domain/breeds'
 import { buildPuppyGeometry } from '@/engine/puppy/geometry'
@@ -12,7 +13,7 @@ const built = {} as Record<BreedId, Built>
 
 beforeAll(() => {
   for (const id of ids) built[id] = buildPuppyGeometry(BREEDS[id])
-}, 120_000)
+}, slow(120_000))
 
 const attr = (g: THREE.BufferGeometry, name: string) => g.getAttribute(name).array
 

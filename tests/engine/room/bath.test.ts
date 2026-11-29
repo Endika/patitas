@@ -1,6 +1,7 @@
 // @vitest-environment node
 import * as THREE from 'three'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { slow } from '../../slow'
 import { BREEDS, type BreedId } from '@/domain/breeds'
 import { createCare, type Care } from '@/domain/care'
 import type { Anatomy } from '@/engine/puppy/anatomy'
@@ -63,7 +64,7 @@ beforeAll(() => {
     }
   }
   ;({ A, rest, reach } = pups.shiba)
-}, 60_000)
+}, slow(60_000))
 
 /** The room camera's view direction, and a phone's 360 × 640 framing of it. */
 const CAM = createCamera()
