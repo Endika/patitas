@@ -52,6 +52,7 @@ import {
   WEIGH_TIME,
   weighing,
   wallowing,
+  type Peer,
   type Routine,
   type RoutineCtx,
   type RoutePlaces,
@@ -2358,6 +2359,306 @@ describe('the way approach takes', () => {
     expect(exactly.p.m.goal!.x).toBe(0.02)
     const lengthways = walkTo([1, 3], { tweak: (p) => (p.m.goal = new THREE.Vector3(1, 0, 3.01)) })
     expect(lengthways.p.m.goal!.z).toBe(3.01)
+  })
+})
+
+/** One frame from `routine`, in the room alone unless `ctx` brings the other, with `tweak` setting the scene. */
+function frame(
+  routine: Routine,
+  tweak: (p: Pup) => void = () => {},
+  ctx: Partial<RoutineCtx> = {},
+  { now = at(12), dt = DT } = {},
+) {
+  const p = pup(0.12, -0.12)
+  p.r.routine = routine
+  tweak(p)
+  const ev = stepRoutine(
+    p.r,
+    p.m,
+    { ...base, now, care: p.care, spots: SPOTS, place: 0, bowl: 0, ...ctx },
+    dt,
+  )
+  return { p, ev }
+}
+
+describe('on its way to bed', () => {
+  const tired =
+    (energy: number, more: Partial<Care> = {}) =>
+    (p: Pup) => {
+      p.care = { ...p.care, energy, ...more }
+    }
+  const stillGoing = (tweak: (p: Pup) => void, ctx: Partial<RoutineCtx> = {}) =>
+    frame('toBed', tweak, ctx).p.r.routine === 'toBed'
+
+  it('goes on while it is sleepy and not hungry, and gives up the walk otherwise', () => {
+    expect(stillGoing(tired(0.19))).toBe(true)
+    expect(stillGoing(tired(0.2))).toBe(false)
+    expect(stillGoing(tired(0.89, { hunger: 0.3 }), { bowl: 0 })).toBe(false)
+    expect(stillGoing(tired(0.8), {})).toBe(false)
+    expect(stillGoing(tired(0.8), { now: at(23) })).toBe(true)
+    const napping = (nap: 'bed' | 'floor', t = 0) =>
+      stillGoing((p) => {
+        tired(0.8)(p)
+        p.r.nap = nap
+        p.r.t = t
+      })
+    expect([napping('bed'), napping('floor'), napping('bed', 200)]).toEqual([true, true, true])
+  })
+
+  it('wakes more tired than it went to bed, if it was tired', () => {
+    const awake = (energy: number) =>
+      stillGoing((p) => {
+        tired(energy)(p)
+        p.r.tired = true
+      })
+    expect([awake(0.89), awake(0.9)]).toEqual([true, false])
+  })
+
+  it('gives it up for a full bowl it is hungry for, at hunger 0.3', () => {
+    const hungry = (hunger: number, bowl: number) => stillGoing(tired(0.1, { hunger }), { bowl })
+    expect([hungry(0.29, 1), hungry(0.3, 1), hungry(1, 0)]).toEqual([true, false, true])
+  })
+
+  it('stops dead when it gives up, or has no bed', () => {
+    const goal = (tweak: (p: Pup) => void, ctx: Partial<RoutineCtx> = {}) => {
+      const { p } = frame(
+        'toBed',
+        (q) => {
+          q.m.goal = new THREE.Vector3(1, 0, 1)
+          tweak(q)
+        },
+        ctx,
+      )
+      return [p.r.routine, p.m.goal]
+    }
+    expect(goal(tired(0.5))).toEqual(['none', null])
+    expect(goal(tired(0.1), { spots: { ...SPOTS, beds: [] } })).toEqual(['none', null])
+  })
+
+  it('turns once round on the spot when there, ending at the slot heading', () => {
+    const there = (tweak: (p: Pup) => void) =>
+      frame('toBed', (p) => {
+        tired(0.1)(p)
+        p.r.target.copy(p.m.pos)
+        tweak(p)
+      }).p
+    const arrived = there((p) => {
+      p.m.heading = 0.5
+      p.r.heading = 1.5
+      p.m.pose = 'sit'
+      p.m.poseT = 3
+    })
+    expect(arrived.r.turnLeft).toBeCloseTo(Math.PI * 2 + 1)
+    expect(arrived.m.face).toBeCloseTo(0.5 + 0.8)
+    expect([arrived.m.pose, arrived.m.poseT]).toEqual(['stand', 0])
+    const standing = there((p) => {
+      p.r.turnLeft = 3
+      p.m.poseT = 3
+    })
+    expect(standing.m.poseT).toBe(3)
+    const turning = there((p) => {
+      p.r.turnLeft = 3
+      p.r.lastHeading = 0.1
+      p.m.heading = 0.35
+    })
+    expect(turning.r.turnLeft).toBeCloseTo(2.75)
+    expect(turning.r.lastHeading).toBe(0.35)
+    expect(turning.m.face).toBeCloseTo(0.35 + 0.8)
+    const almost = there((p) => {
+      p.r.turnLeft = 0.06
+      p.r.lastHeading = p.m.heading
+    })
+    expect([almost.r.routine, almost.m.face]).toEqual(['sleeping', null])
+  })
+})
+
+describe('a nap on the floor', () => {
+  const napper = (p: Pup) => {
+    p.r.nap = 'floor'
+    p.care = { ...p.care, energy: 0.8 }
+  }
+  const after = (
+    routine: Routine,
+    tweak: (p: Pup) => void,
+    ctx: Partial<RoutineCtx> = {},
+    at12 = {},
+  ) =>
+    frame(
+      routine,
+      (p) => {
+        napper(p)
+        tweak(p)
+      },
+      ctx,
+      at12,
+    ).p
+
+  it('wakes after three minutes asleep, not a moment before', () => {
+    const asleep = (t: number) =>
+      after(
+        'sleeping',
+        (p) => {
+          p.m.pose = 'sleep'
+          p.r.t = t
+        },
+        {},
+        { dt: 0.5 },
+      ).r.routine
+    expect([asleep(179.4), asleep(179.5)]).toEqual(['sleeping', 'stretch'])
+  })
+
+  it('makes room for the other lying there, and settles once there', () => {
+    const p = after('makingRoom', (q) => q.r.target.copy(q.m.pos))
+    expect(p.r.routine).toBe('settling')
+  })
+
+  it('gives up making room after 8 s, staying up a while', () => {
+    const room = (t: number) =>
+      after(
+        'makingRoom',
+        (p) => {
+          p.r.t = t
+          p.r.alone = 50
+          p.m.goal = new THREE.Vector3(1, 0, 1)
+        },
+        {},
+        { dt: 0.5 },
+      )
+    expect([room(7.5).r.routine, room(7.5).r.alone]).toEqual(['makingRoom', 50.5])
+    const over = room(7.6)
+    expect([over.r.routine, over.r.alone, over.m.goal]).toEqual(['none', 0, null])
+  })
+
+  it('stops making room for a meal it is hungry for, or once no longer sleepy', () => {
+    const stops = (tweak: (p: Pup) => void, ctx: Partial<RoutineCtx> = {}) => {
+      const p = after(
+        'makingRoom',
+        (q) => {
+          q.m.goal = new THREE.Vector3(1, 0, 1)
+          tweak(q)
+        },
+        ctx,
+      )
+      return [p.r.routine, p.m.goal]
+    }
+    expect(stops((p) => (p.care = { ...p.care, hunger: 0.5 }), { bowl: 1 })).toEqual(['none', null])
+    expect(stops((p) => (p.r.nap = null))).toEqual(['none', null])
+  })
+
+  it('sits, then lies, then sleeps, a few seconds each', () => {
+    const settling = (t: number, tweak: (p: Pup) => void = () => {}) =>
+      after(
+        'settling',
+        (p) => {
+          p.r.t = t
+          tweak(p)
+        },
+        {},
+        { dt: 0.5 },
+      )
+    const sat = settling(1.4)
+    expect([sat.m.pose, sat.m.poseDur]).toEqual(['sit', 3])
+    const lay = settling(1.5)
+    expect([lay.m.pose, lay.m.poseDur]).toEqual(['lie', 4])
+    expect(settling(4.4).m.pose).toBe('lie')
+    const asleep = settling(4.5)
+    expect([asleep.r.routine, asleep.m.pose]).toEqual(['sleeping', 'sleep'])
+    const sitting = settling(1, (p) => {
+      setPose(p.m, 'sit', 99)
+    })
+    expect([sitting.m.pose, sitting.m.poseDur]).toEqual(['sit', 99])
+    const lying = settling(3, (p) => {
+      setPose(p.m, 'lie', 99)
+    })
+    expect([lying.m.pose, lying.m.poseDur]).toEqual(['lie', 99])
+  })
+
+  it('stands up from settling for a meal it is hungry for, or at night', () => {
+    const up = (ctx: Partial<RoutineCtx>, now = at(12), hunger = 0.3) =>
+      after(
+        'settling',
+        (p) => {
+          setPose(p.m, 'sit', 99)
+          p.care = { ...p.care, hunger }
+          p.m.poseT = 5
+        },
+        ctx,
+        { now },
+      )
+    for (const p of [up({ bowl: 1 }), up({}, at(23))]) {
+      expect([p.r.routine, p.m.pose]).toEqual(['none', 'stand'])
+    }
+    const standing = after(
+      'settling',
+      (p) => {
+        p.care = { ...p.care, hunger: 0.5 }
+        p.m.poseT = 5
+      },
+      { bowl: 1 },
+    )
+    expect(standing.m.poseT).toBe(5)
+  })
+})
+
+describe('napping off the other lying there', () => {
+  const WIDE = fitCamera(createCamera(), 2.1)
+  const room = {
+    spots: computeSpots(WIDE, 1),
+    clamp: (x: number, z: number) => clampPlay(WIDE, x, z),
+  }
+  const lying = (x: number, z: number, heading: number) => {
+    const peer = createPeer(BREEDS.shiba.defaultPersona)
+    peer.pos.set(x, 0, z)
+    peer.heading = heading
+    peer.pose = 'sleep'
+    peer.routine = 'sleeping'
+    return peer
+  }
+  const nap = (peer: Peer, [x, z]: [number, number], more: Partial<RoutineCtx> = {}) =>
+    frame(
+      'none',
+      (p) => {
+        p.m.pos.set(x, 0, z)
+        p.r.alone = 200
+        p.care = { ...p.care, energy: 0.8, hunger: 0.3 }
+      },
+      { ...room, cuddly: 0.2, energy: 0.8, peer, random: () => 0.9, ...more },
+    ).p.r
+
+  // The spot 0.9 from the middle of the other, on the near side and the nearest one that is 0.7 clear of it
+  it.each([
+    [lying(0, 0, 0), [0.12, -0.12], [0.45, -0.5744]],
+    [lying(0, 0, Math.PI / 2), [0.3, 0.1], [-0.245, 0.7794]],
+    [lying(0.2, 0.1, 2.3), [0, 0.5], [-0.4266, 0.4134]],
+    [lying(0, 0, 0), [0.12, 0.8], [-0.7794, 0.655]],
+    [lying(0.3, -0.5, 0.7), [0.4, -0.4], [0.432, -1.2432]],
+    [lying(0.6, 0, 0), [0.3, 0.205], [-0.3, 0.205]],
+  ] as const)('goes to the one nearest, on its own side', (peer, from, to) => {
+    const r = nap(peer, [...from])
+    expect(r.routine).toBe('makingRoom')
+    expect(r.target.x).toBeCloseTo(to[0], 3)
+    expect(r.target.z).toBeCloseTo(to[1], 3)
+  })
+
+  it('skips one with no room to stand, or stays up when there is none anywhere', () => {
+    const edge = (x: number, z: number): [number, number] => [Math.min(x, 0.3), z]
+    const r = nap(lying(0, 0, 0), [0.12, -0.12], { clamp: edge })
+    expect([r.target.x, r.target.z].map((v) => Math.round(v * 1e4) / 1e4)).toEqual([
+      -0.7794, -0.245,
+    ])
+    const none = nap(lying(0, 0, 0), [0.12, -0.12], { clamp: () => [100, 100] })
+    expect([none.routine, none.alone]).toEqual(['none', 0])
+  })
+
+  it('looks only on its own side of the other, none if that is all shut', () => {
+    const shut = (x: number, z: number): [number, number] => [x, Math.max(z, 0.9)]
+    const stays = (peer: Peer, from: [number, number]) => {
+      const r = nap(peer, from, { clamp: shut })
+      return [r.routine, r.alone]
+    }
+    expect(stays(lying(0, 0, 0), [0.12, -0.12])).toEqual(['none', 0])
+    expect(stays(lying(0, 0, 0), [0, 0.205])).toEqual(['none', 0])
+    expect(stays(lying(0.5, 0.3, 0), [0.5, -0.2])).toEqual(['none', 0])
   })
 })
 
