@@ -2,6 +2,7 @@ import type { FoodId } from '@/domain/shop'
 // @vitest-environment node
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
+import { slow } from '../../slow'
 import { createBackdrop, SPLIT, STRIP_HALF } from '@/engine/room/backdrop'
 import {
   cameraPosition,
@@ -11,6 +12,7 @@ import {
   PLAY,
   playHalf,
   playLocal,
+  playWorld,
 } from '@/engine/room/camera'
 import { bedSlots, mealSpot } from '@/engine/motion/routine'
 import {
@@ -23,12 +25,15 @@ import {
   showBowls,
   furnitureObstacles,
   inMud,
+  nearMud,
+  openAt,
   startPlaces,
   startPlacesOf,
   walkingRound,
   walkRound,
   WALK_CLEARANCE,
   inOval,
+  smoothstep,
   SLOT_APART,
   BOWL_STEP,
   type Spot,
@@ -88,6 +93,23 @@ const at = (s: Spot, u: number, v: number) =>
     0,
     s.center.z - u * s.radius * Math.sin(s.facing) + v * s.depth * Math.cos(s.facing),
   )
+
+const spot = (x: number, z: number, radius: number, depth: number, facing = 0): Spot => ({
+  center: new THREE.Vector3(x, 0, z),
+  radius,
+  depth,
+  facing,
+})
+
+/** A few pieces far apart, two beds and two bowls sharing a column, so each is a group of its own. */
+const room = (): Spots => ({
+  beds: [spot(-3, 0, 0.5, 0.3), spot(2, 0, 0.5, 0.3)],
+  bowls: [spot(-3, 3, 0.2, 0.2), spot(2.5, 3, 0.2, 0.2)],
+  scale: spot(0, -3, 0.4, 0.4),
+  mud: spot(0, 3, 0.6, 0.5),
+  garden: spot(0, 6, 0.3, 0.3),
+  rug: null,
+})
 
 const rim = (s: Spot, n = 96) =>
   Array.from({ length: n }, (_, i) => {
@@ -292,7 +314,7 @@ describe('computeSpots', () => {
       }
       expect(wrong).toEqual([])
     },
-    60000,
+    slow(60_000),
   )
 
   it.each(COUNTS)(
@@ -331,7 +353,7 @@ describe('computeSpots', () => {
       }
       expect(wrong).toEqual([])
     },
-    60000,
+    slow(60_000),
   )
 
   it('never walks round the rug: it is no obstacle', () => {
@@ -469,6 +491,16 @@ describe('inMud', () => {
     expect(inMud(spots, c.x + 5, c.z + 5)).toBe(0)
   })
 
+  it.each([
+    [0.5, 0],
+    [0, 0.5],
+    [0.4, 0.3],
+  ])('eases off by its distance in the oval’s own axes, at (%f, %f) of its size', (u, v) => {
+    const turned: Spots = { ...spots, mud: spot(1, 2, 0.5, 0.25, 0.7) }
+    const p = at(turned.mud, u, v)
+    expect(inMud(turned, p.x, p.z)).toBeCloseTo(1 - smoothstep(0.3, 0.9, Math.hypot(u, v)))
+  })
+
   it('falls off smoothly towards the edge', () => {
     let last = 1
     for (let i = 1; i <= 10; i++) {
@@ -564,6 +596,135 @@ describe('startPlaces', () => {
     expect(playLocal(cam, one!.x, one!.z).d).toBeCloseTo(0.16)
     expect(playLocal(cam, one!.x, one!.z).side).toBeCloseTo(0.2)
   })
+
+  it.each([
+    [1, [{ d: 0.16, side: 0.2 }]],
+    [
+      2,
+      [
+        { d: 0.21, side: 0.07, heading: 0.25 },
+        { d: 0.04, side: 0.47, heading: -0.25 },
+      ],
+    ],
+  ] as const)(
+    'turns the wanted places of %i into the world, with the headings they want',
+    (n, want) => {
+      const { cam } = view(1)
+      const { places, fallback } = startPlacesOf(cam, null, n)
+      expect(fallback).toBe(false)
+      expect(places).toStrictEqual(
+        want.map((w) => {
+          const [x, z] = playWorld(cam, w.d, w.side)
+          return 'heading' in w ? { x, z, heading: w.heading } : { x, z }
+        }),
+      )
+    },
+  )
+
+  it('finds the places among furniture that leaves floor open, each turned to a heading', () => {
+    const { cam } = view(1)
+    const { places, fallback } = startPlacesOf(cam, { ...room(), starts: undefined }, 2)
+    expect(fallback).toBe(false)
+    expect(places).toHaveLength(2)
+    for (const p of places) expect(typeof p.heading).toBe('number')
+  })
+
+  it('takes the wanted places anyway, and says so, where furniture leaves no floor open', () => {
+    const { cam } = view(1)
+    const full = { ...room(), starts: undefined, scale: spot(0, 0, 50, 50) }
+    const wanted = startPlacesOf(cam, null, 2).places
+    expect(startPlacesOf(cam, full, 2)).toEqual({ places: wanted, fallback: true })
+  })
+})
+
+describe('inOval', () => {
+  const turned = spot(1, 2, 0.5, 0.3, 0.7)
+
+  it.each([
+    ['across the oval, inside', 0.6, 0, true],
+    ['across the oval, outside', 0.8, 0, false],
+    ['along the oval, inside', 0, 0.4, true],
+    ['along the oval, outside', 0, 0.6, false],
+  ])('grown by 0.2, %s', (_, across, along, expected) => {
+    const p = at(turned, across / turned.radius, along / turned.depth)
+    expect(inOval(turned, p.x, p.z, 0.2)).toBe(expected)
+  })
+
+  it('leaves out a point exactly on the rim', () => {
+    const flat = spot(1, 2, 0.5, 0.3)
+    expect(inOval(flat, 1 + 0.5 + 0.25, 2, 0.25)).toBe(false)
+    expect(inOval(flat, 1 + 0.5 + 0.25 - 1e-9, 2, 0.25)).toBe(true)
+  })
+})
+
+describe('openAt', () => {
+  const stay = (x: number, z: number): [number, number] => [x, z]
+  const spots = room()
+
+  it('is open away from every piece and the puddle', () => {
+    expect(openAt(spots, stay, 0, 0)).toBe(true)
+  })
+
+  it.each([
+    ['a bed', -3, 0.1],
+    ['the second bed', 2, 0.1],
+    ['a bowl', -3, 3.1],
+    ['the second bowl', 2.5, 3.1],
+    ['the scale', 0, -3.1],
+    ['the puddle', 0, 3],
+  ])('is not open on %s', (_, x, z) => {
+    expect(openAt(spots, stay, x, z)).toBe(false)
+  })
+
+  it('keeps 0.22 clear of the puddle’s edge, though nothing else is near', () => {
+    expect(openAt(spots, stay, 0.64, 3)).toBe(false)
+    expect(openAt(spots, stay, 0.9, 3)).toBe(true)
+  })
+
+  it.each([
+    ['across', 1.5e-3, 0, false],
+    ['along', 0, 1.5e-3, false],
+    ['across, by the very least', 1e-3, 0, true],
+    ['along, by the very least', 0, 1e-3, true],
+  ])('is not open where the clamp moves it %s by more than a millimetre', (_, dx, dz, expected) => {
+    expect(openAt(spots, (x, z) => [x + dx, z + dz], 0, 0)).toBe(expected)
+  })
+
+  it.each([
+    ['at 0.72 from its middle, by its wider half', 0.5 + 0.22, true],
+    ['just short of that', 0.5 + 0.22 - 1e-6, false],
+    ['at 0.6 from its middle', 0.6, false],
+  ])('is open %s', (_, x, expected) => {
+    const bed = { ...spots, beds: [spot(0, 0, 0.5, 0.3)] }
+    expect(openAt(bed, stay, x, 0)).toBe(expected)
+  })
+})
+
+describe('nearMud', () => {
+  const small = { ...room(), mud: spot(0, 0, 0.1, 0.1) }
+
+  it('is near from the middle of a puddle smaller than the margin', () => {
+    expect(nearMud(small, 0, 0, 0.5)).toBe(true)
+  })
+
+  it.each([
+    [0.2, false],
+    [0.45, true],
+    [0.55, true],
+    [0.8, false],
+  ])('is near at %f only if its margin of 0.5 reaches it', (x, expected) => {
+    expect(nearMud(small, x, 0, 0.5)).toBe(expected)
+  })
+
+  it('looks all round: ahead, behind and to each side', () => {
+    for (const [dx, dz] of [
+      [0.5, 0],
+      [-0.5, 0],
+      [0, 0.5],
+      [0, -0.5],
+    ])
+      expect(nearMud(small, dx! * 1.1, dz! * 1.1, 0.5)).toBe(true)
+  })
 })
 
 describe('clearOf', () => {
@@ -594,6 +755,44 @@ describe('walkRound', () => {
     expect(spots.walk).toHaveLength(spots.beds.length + spots.bowls.length + 2)
     expect(walkingRound(spots, spots.bowls[0]!)).toBe(spots.walk![2])
     expect(walkingRound(spots, spots.mud)).toBe(spots.walk![5])
+  })
+
+  it.each([
+    ['the first bed', (s: Spots) => s.beds[0]!, 0],
+    ['the second bed', (s: Spots) => s.beds[1]!, 1],
+    ['the first bowl', (s: Spots) => s.bowls[0]!, 2],
+    ['the second bowl', (s: Spots) => s.bowls[1]!, 3],
+    ['the scale', (s: Spots) => s.scale, 4],
+    ['the puddle', (s: Spots) => s.mud, 5],
+  ])('looks up the walk to %s in the list worked out for it', (_, to, k) => {
+    const spots = spotsFor(1, 2)
+    expect(walkingRound(spots, to(spots))).toBe(spots.walk![k])
+    expect(walkingRound({ ...spots, scaleAway: true }, to(spots))).toBe(spots.walkBare![k])
+  })
+
+  describe('worked out afresh', () => {
+    const centres = (groups: readonly (readonly { x: number; z: number }[])[]) =>
+      groups
+        .flat()
+        .map((c) => `${c.x},${c.z}`)
+        .sort()
+
+    it.each([
+      ['a bed', (s: Spots) => s.beds[0]!, false, ['-3,3', '0,-3', '2,0', '2.5,3']],
+      ['a bowl', (s: Spots) => s.bowls[0]!, false, ['-3,0', '0,-3', '2,0', '2.5,3']],
+      ['the scale', (s: Spots) => s.scale, false, ['-3,0', '-3,3', '2,0', '2.5,3']],
+      ['the puddle', (s: Spots) => s.mud, false, ['-3,0', '-3,3', '0,-3', '2,0', '2.5,3']],
+      ['a bed, the scale put away', (s: Spots) => s.beds[0]!, true, ['-3,3', '2,0', '2.5,3']],
+      [
+        'the puddle, the scale put away',
+        (s: Spots) => s.mud,
+        true,
+        ['-3,0', '-3,3', '2,0', '2.5,3'],
+      ],
+    ])('walks round every other piece on its way to %s', (_, to, scaleAway, expected) => {
+      const spots = { ...room(), scaleAway }
+      expect(centres(walkingRound(spots, to(spots)))).toEqual(expected)
+    })
   })
 
   it('leaves the scale out while it is put away, and walks round it once it is out', () => {
@@ -662,6 +861,18 @@ describe('showScale', () => {
     expect(f.drawn).toEqual(['4,26 kg'])
     for (let t = 0; t < 0.2; t += DT) showScale(d, f, null, false, DT)
     expect(f.drawn).toEqual(['4,26 kg', ''])
+  })
+
+  it('goes blank the moment the hold runs out, and does not count down while blank', () => {
+    const d = createScaleDisplay(),
+      f = fake()
+    showScale(d, f, 4.26, true, DT)
+    showScale(d, f, null, false, READING_HOLD - 0.25)
+    expect(d.kg).not.toBeNull()
+    showScale(d, f, null, false, 0.25)
+    expect(d.kg).toBeNull()
+    showScale(d, f, null, false, 1)
+    expect(d.hold).toBe(0)
   })
 
   it('draws again only when the hundredths change, or on furniture laid out anew', () => {
