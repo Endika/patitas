@@ -44,6 +44,7 @@ export function placeAccident(
   cam: FixedCamera,
   spots: Spots,
   random: () => number = Math.random,
+  // Stryker disable next-line ArrayDeclaration: a stray entry has no coordinates, so its distance is NaN and never near
   around: readonly Pick<Mess, 'x' | 'z'>[] = [],
 ): PlaceAccident {
   const placed = around.map(({ x, z }) => ({ x, z }))
@@ -53,11 +54,13 @@ export function placeAccident(
       const z = PLAY.near + EDGE_D + random() * (PLAY.far - PLAY.near - 2 * EDGE_D),
         x = (random() * 2 - 1) * EDGE_SIDE
       const [px, pz] = messGround(cam, { x, z })
+      // Stryker disable next-line EqualityOperator: a draw landing exactly on the rim is a float tie no draw reaches
       if (furnitureObstacles(spots).some((c) => Math.hypot(px - c.x, pz - c.z) < c.r + CLEAR + r))
         continue
       if (inMud(spots, px, pz) > 0 || inOval(spots.garden, px, pz, CLEAR)) continue
       const near = (m: { x: number; z: number }) => {
         const [qx, qz] = messGround(cam, m)
+        // Stryker disable next-line EqualityOperator: a draw exactly APART away is a float tie no draw reaches
         return Math.sqrt((qx - px) * (qx - px) + (qz - pz) * (qz - pz)) < APART
       }
       if (taken.some(near) || placed.some(near)) continue
