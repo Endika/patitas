@@ -74,6 +74,7 @@ export function bodyShape(A: Anatomy): BodyShape {
   let head: Local | null = null,
     volume = 0
   for (const p of A.prims)
+    // Stryker disable next-line ConditionalExpression: only an ellipsoid has radii; any other prim gives NaN and loses the comparison
     if (p.t === 1 && p.b === A.bi.head && p.tag === 'head' && p.rx * p.ry * p.rz > volume) {
       volume = p.rx * p.ry * p.rz
       const r = Math.max(p.rx, p.ry, p.rz) + SNOUT_REACH
