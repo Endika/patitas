@@ -101,6 +101,7 @@ export function stepBrush(b: Brush, input: BrushInput, dt: number): Care {
     if (travel > 0) {
       const k = withGrain(touch.dir, input.grain),
         gain = travel * k
+      // Stryker disable next-line EqualityOperator: a cosine landing exactly on FEEL is a float tie
       felt = k >= FEEL
       b.shine += SHINE_PER_UNIT * gain
       b.joy += JOY_PER_UNIT * (0.5 + input.cuddly) * gain
