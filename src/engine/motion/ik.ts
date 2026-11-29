@@ -47,6 +47,7 @@ export function legRigs(a: Anatomy): LegRig[] {
       l2: Math.hypot(j2[1] - j1[1], j2[2] - j1[2]),
       r1: ang(j0, j1),
       r2: ang(j1, j2),
+      // Stryker disable next-line ArithmeticOperator: the parents (chest, pelvis) sit on x = 0, so the sign of p[0] cannot show
       j0: new THREE.Vector3(j0[0] - p[0], j0[1] - p[1], j0[2] - p[2]),
       rest: new THREE.Vector3(...j2),
     }

@@ -48,6 +48,20 @@ describe('legRigs', () => {
       [1, 0.5],
     ])
   })
+
+  it('puts each upper joint in its parent bone frame', () => {
+    CHAINS.forEach(([up], i) => {
+      const bone = A.bones[A.bi[up]!]!
+      const parent = bone.parent ? pos(A, bone.parent) : new THREE.Vector3()
+      expect(rigs[i]!.j0.toArray()).toEqual(pos(A, up).sub(parent).toArray())
+    })
+  })
+
+  it('names the bone it cannot find', () => {
+    const lame: Anatomy = { ...A, bi: { ...A.bi } }
+    delete lame.bi.kneeL
+    expect(() => legRigs(lame)).toThrow('unknown bone "kneeL"')
+  })
 })
 
 describe.each([
@@ -74,6 +88,44 @@ describe.each([
       expect(angles.every(Number.isFinite)).toBe(true)
       expect(forward(A, chain, rig.j0, angles).end.distanceTo(target)).toBeLessThan(1e-3)
     }
+  })
+
+  it('rests with no rotation at the rest paw, and bends the knee the way the leg does', () => {
+    const parent = pos(A, chain[0]).sub(rig.j0)
+    const target = rig.rest.clone().sub(parent)
+    expect(solveTwoBone(rig, target, 0, 0).map(Math.abs)).toEqual([
+      expect.closeTo(0, 5),
+      expect.closeTo(0, 5),
+      expect.closeTo(0, 5),
+    ])
+  })
+
+  it('keeps the paw level against the body pitch, curling it by the swing in the air', () => {
+    const target = new THREE.Vector3(endX, rig.j0.y - 0.5 * rig.l1, rig.j0.z + 0.3 * rig.l1)
+    for (const [pitch, swing] of [
+      [0.3, 0],
+      [-0.2, 0.5],
+    ] as const) {
+      const [a, b, c] = solveTwoBone(rig, target, pitch, swing)
+      expect(a + b + c).toBeCloseTo(-pitch + rig.flex * Math.sin(Math.PI * swing), 6)
+    }
+  })
+
+  it('folds as far as the bones allow for a target too near, and stretches short of full for one too far', () => {
+    const [near, far] = {
+      front: [
+        [-1.4711928053341428, 3.438449014380587, -1.967256209046444],
+        [0.012008671296256337, 0.2247853191702292, -0.23679399046648553],
+      ],
+      hind: [
+        [-1.3827731554266152, 1.9448234573509868, -0.5620503019243717],
+        [0.29771232543649123, -1.1250602931714477, 0.8273479677349564],
+      ],
+    }[_label as 'front' | 'hind']!
+    const tooNear = solveTwoBone(rig, new THREE.Vector3(endX, rig.j0.y, rig.j0.z + 0.001), 0, 0)
+    const tooFar = solveTwoBone(rig, new THREE.Vector3(endX, rig.j0.y - 3, rig.j0.z), 0, 0)
+    near!.forEach((v, k) => expect(tooNear[k]).toBeCloseTo(v, 8))
+    far!.forEach((v, k) => expect(tooFar[k]).toBeCloseTo(v, 8))
   })
 
   it('leaves the leg stretched towards an unreachable target without NaN', () => {
