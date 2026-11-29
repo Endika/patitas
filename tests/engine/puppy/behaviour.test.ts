@@ -468,6 +468,19 @@ describe('petting', () => {
     near(stepAt(w, 1).target, 0.5, 0.3, 1.5)
   })
 
+  it('looks at the point where the hand landed', () => {
+    const w = calm()
+    startPet(w.s, 'chest', POINT, 1)
+    w.input.petting = true
+    near(stepAt(w, 1).target, 0.5, 0.3, 1.5)
+  })
+
+  it('is not petted by a finger that never landed', () => {
+    const w = calm()
+    w.input.petting = true
+    near(stepAt(w, 1).target, 0.9, 0.9, 2.2)
+  })
+
   it('stops being petted when the hand lifts', () => {
     const w = calm()
     startPet(w.s, 'chest', POINT, 0)
@@ -875,16 +888,17 @@ describe('the head turns to its gaze', () => {
     expect(w.s.lastYawV).toBe(w.s.yaw.v)
   })
 
-  it('rolls its head with the tilt, springing slower than the gaze', () => {
+  it('rolls its head with the tilt and the lean, springing slower than the gaze', () => {
     const w = calm()
     w.s.tilt = 0.3
     w.s.tiltT = 100
+    w.s.lean = 0.1
     run(w, 1)
-    expect(w.s.roll.v).toBeCloseTo(0.3 * 40 * DT, 6)
+    expect(w.s.roll.v).toBeCloseTo((0.3 + w.s.lean) * 40 * DT, 6)
     const x = w.s.roll.x,
       v = w.s.roll.v
     run(w, 1)
-    expect(w.s.roll.v).toBeCloseTo(v + ((0.3 - x) * 40 - v * 10) * DT, 3)
+    expect(w.s.roll.v).toBeCloseTo(v + ((0.3 + w.s.lean - x) * 40 - v * 10) * DT, 6)
   })
 
   it('swings the ears with the head turning, however short the frame', () => {
@@ -894,6 +908,15 @@ describe('the head turns to its gaze', () => {
     const side = w.rig.earSides[0]!
     const yawAcc = w.s.yaw.v / 1e-3
     expect(w.s.ears[0]!.v).toBeCloseTo(-side * yawAcc * 0.004 * dt, 9)
+  })
+
+  it('swings the ears by how the head turning changes', () => {
+    const w = calm()
+    w.input.camera.set(0, 0.62, 3)
+    w.s.lastYawV = 1
+    run(w, 1)
+    const side = w.rig.earSides[0]!
+    expect(w.s.ears[0]!.v).toBeCloseTo(-side * ((0 - 1) / DT) * 0.004 * DT, 9)
   })
 
   describe('bending its head to what it does', () => {
@@ -952,6 +975,21 @@ describe('the head turns to its gaze', () => {
       const s = final((w) => (w.input.routine = 'splashing'), [0.2, 0.62, 0.43])
       expect(s.pitch.x).toBeGreaterThan(0.65)
       expect(s.yaw.x).toBeCloseTo(-1.1 * 0.3, 2)
+    })
+
+    it.each([
+      ['eating', 0.9, 0.07, 1.3],
+      ['splashing', 0.75, 0.08, 2.2],
+    ] as const)('%s, its head dips %f and bobs by %f at %f Hz', (routine, pitch, amp, hz) => {
+      const first = (t: number) => {
+        const w = calm()
+        w.input.routine = routine
+        stepAt(w, t)
+        return w.s.pitch.v / (55 * DT)
+      }
+      expect(first(1 / (4 * hz))).toBeCloseTo(pitch + amp, 6)
+      expect(first(3 / (4 * hz))).toBeCloseTo(pitch - amp, 6)
+      expect(first(1 / (8 * hz))).toBeCloseTo(pitch + amp * Math.SQRT1_2, 6)
     })
 
     it('digs with its head down at the hole', () => {
@@ -1045,10 +1083,10 @@ describe('bath reactions', () => {
     const roll = (left: number) => {
       const w = calm(withBath(0.5))
       w.s.wriggleT = left + DT
-      return stepAt(w, 1 / 16).spine[2]
+      return stepAt(w, 1 / 32).spine[2]
     }
-    expect(roll(0.8)).toBeCloseTo(0.07, 5)
-    expect(roll(0.4)).toBeCloseTo(0.035, 5)
+    expect(roll(0.8)).toBeCloseTo(0.07 * Math.SQRT1_2, 5)
+    expect(roll(0.4)).toBeCloseTo(0.035 * Math.SQRT1_2, 5)
     expect(roll(0)).toBe(0)
   })
 
@@ -1092,6 +1130,14 @@ describe('bath reactions', () => {
         0.5 * Math.sin(2 * Math.PI * 9 * (1 / 18)) * sm(0, 0.12, 1 / 18),
         6,
       )
+    })
+
+    it('starts the shake at its first instant, not trembling nor settling', () => {
+      const w = calm()
+      w.input.bath = { phase: 'shake', t: 0, touched: false }
+      w.input.wet = 1
+      w.s.shakeRoll = 0.4
+      expect(stepAt(w, 1 / 48).spine[2]).toBe(0)
     })
 
     it('settles back at 10 a second once the shake is cut short', () => {
@@ -1213,6 +1259,7 @@ describe('mood, breathing and wagging', () => {
 
 describe('tilting its head', () => {
   it.each([
+    [0, 0.24],
     [1, 0.24],
     [3, -0.24],
   ])('begging at %f s, it tips its head to %f and perks up', (t, tilt) => {
@@ -1334,6 +1381,24 @@ describe('eyes and mouth', () => {
     expect(run(w, 60).jaw).toBeCloseTo(0, 3)
   })
 
+  it('opens its mouth and shuts its eyes as far as the yawn has come', () => {
+    const w = calm()
+    w.s.yawnT = 1.62 + DT
+    const pose = run(w, 1)
+    const wide = Math.sin(0.1 * Math.PI) ** 2
+    expect(w.s.yawnEyes).toBeCloseTo(wide * 0.85, 9)
+    expect(pose.jaw).toBeCloseTo(wide * 0.2 * (1 - Math.exp(-10 * DT)), 9)
+  })
+
+  it.each([
+    [1 / 3, 0],
+    [1 / 6, 0.12],
+  ])('eating at %f s, its jaw is closing on %f', (t, jaw) => {
+    const w = calm()
+    w.input.routine = 'eating'
+    expect(stepAt(w, t).jaw).toBeCloseTo(jaw * (1 - Math.exp(-60 * DT)), 9)
+  })
+
   it('chatters waiting for the ball', () => {
     const jaws = (task: FetchTask) => {
       const w = calm(undefined, task)
@@ -1443,6 +1508,7 @@ describe('the body', () => {
       w.input.motion.fk = 0.25
       w.input.motion.bellyW = 0.5
       w.input.motion.poseY = 0.4
+      w.s.yaw.x = 0.5
     })
     expect(pose.spine[0]).toBeCloseTo(0.3 * 0.75, 9)
     expect(pose.spine[1]).toBeCloseTo(w.s.yaw.x * 0.08 * 0.75, 9)
@@ -1628,7 +1694,55 @@ describe('its ears', () => {
     expect(w.s.ears[0]!.v).toBeCloseTo(0.06 * 70 * DT, 9)
   })
 
+  it('springs a floppy ear to its target, the tip trailing behind', () => {
+    const w = still('dorado', (w) => {
+      w.s.perk = 0.6 + 0.8 * DT
+      w.s.shakeRoll = 0.3
+      w.s.twitch = 0.1 + DT
+      w.s.twitchSide = 0
+      w.s.lastYawV = 0.7
+      Object.assign(w.s.ears[0]!, { a: 0.1, v: 0.5, ta: 0.2, tv: -0.3 })
+      startPet(w.s, 'head', new THREE.Vector3(), 0)
+      w.input.petting = true
+    })
+    run(w, 1)
+    const { perk, twitch, shakeRoll } = w.s
+    const side = w.rig.earSides[0]!
+    const yawAcc = (0 - 0.7) / DT
+    const tgt =
+      perk * 0.14 +
+      0.06 +
+      Math.sin((twitch / 0.25) * Math.PI) * 0.08 +
+      0.5 * 0.08 +
+      Math.abs(shakeRoll) * 0.5
+    const v = 0.5 + ((tgt - 0.1) * 70 - 0.5 * 9 - side * yawAcc * 0.004 - 2 * 0.003) * DT
+    const tv = -0.3 + ((0 - 0.2) * 45 + 0.3 * 5 - v * 0.9 - side * yawAcc * 0.005 - 2 * 0.006) * DT
+    expect(w.s.ears[0]!.v).toBeCloseTo(v, 9)
+    expect(w.s.ears[0]!.a).toBeCloseTo(0.1 + v * DT, 9)
+    expect(w.s.ears[0]!.tv).toBeCloseTo(tv, 9)
+    expect(w.s.ears[0]!.ta).toBeCloseTo(0.2 + tv * DT, 9)
+  })
+
   describe('an erect ear', () => {
+    it('springs to its target, with the head turning', () => {
+      const w = still('shiba', (w) => {
+        w.s.perk = 0.6 + 0.8 * DT
+        w.s.twitch = 0.1 + DT
+        w.s.twitchSide = 0
+        w.s.earsBack = 0.5
+        w.s.lastYawV = 0.7
+        Object.assign(w.s.ears[0]!, { a: 0.1, v: 0.5 })
+      })
+      run(w, 1)
+      const side = w.rig.earSides[0]!
+      const yawAcc = (0 - 0.7) / DT
+      const up = w.s.perk * 0.12 + Math.sin((w.s.twitch / 0.25) * Math.PI) * 0.2 - 0.5 * 0.35
+      const tgt = up + (-0.6 - up) * w.s.earsBack
+      const v = 0.5 + ((tgt - 0.1) * 120 - 0.5 * 11 - side * yawAcc * 0.004) * DT
+      expect(w.s.ears[0]!.v).toBeCloseTo(v, 9)
+      expect(w.s.ears[0]!.a).toBeCloseTo(0.1 + v * DT, 9)
+    })
+
     it('perks up with the surprise and flattens running', () => {
       const w = still('shiba', (w) => {
         w.s.perk = 1 + 0.8 * DT
@@ -1714,6 +1828,7 @@ describe('pickHint', () => {
     ['bringing back', 'idle', { task: 'return' }, 'bringing'],
     ['presenting the ball in its mouth', 'idle', { task: 'present', holding: true }, 'bringing'],
     ['having presented it', 'idle', { task: 'present' }, 'done'],
+    ['carrying it about', 'chest', { holding: true }, 'chest'],
     ['scratching', 'idle', { zone: 'back', scratch: 0.6 }, 'scratch'],
     ['about to scratch', 'idle', { zone: 'back', scratch: 0.5 }, 'back'],
     ['scratching, but stroked on its belly', 'idle', { zone: 'belly', scratch: 1 }, 'belly'],

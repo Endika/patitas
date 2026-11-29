@@ -66,9 +66,8 @@ const HATE_TREMBLE = 1.8
 const BRUSH_JOY = 0.03,
   BRUSH_FONDNESS = 0.09,
   BRUSH_LEAN = 0.25
-/** One who does not puts its ears back and looks away for a moment when the rubbing starts. */
-const LOOK_AWAY = 0.9,
-  LOOK_AWAY_YAW = 1
+/** One who does not puts its ears back and looks a radian away for a moment when the rubbing starts. */
+const LOOK_AWAY = 0.9
 /** Seconds the shake takes to build up and to die down. */
 const SHAKE_EASE = 0.12
 /** How fast a shake cut short settles. */
@@ -217,6 +216,7 @@ export function createBehaviourState(): BehaviourState {
     twitch: 0,
     twitchSide: 0,
     saccT: 0,
+    // Stryker disable next-line ObjectLiteral: the first frame draws a glance, as its timer starts out
     sacc: { x: 0, y: 0 },
     bathRubbed: false,
     lookAwayT: 0,
@@ -224,10 +224,12 @@ export function createBehaviourState(): BehaviourState {
     earsBack: 0,
     shakeRoll: 0,
     dig: 0,
+    // Stryker disable ArrayDeclaration: the first frame writes every stroke
     digLegs: [
       [0, 0, 0],
       [0, 0, 0],
     ],
+    // Stryker restore ArrayDeclaration
   }
 }
 
@@ -519,7 +521,7 @@ function gazeForActivity(s: BehaviourState, f: Frame, [yaw, pitch]: Gaze): Gaze 
     pitch = DIG.pitch
     yaw = 0
   }
-  if (s.lookAwayT > 0) yaw = -Math.sign(yaw || 1) * LOOK_AWAY_YAW
+  if (s.lookAwayT > 0) yaw = -Math.sign(yaw || 1)
   return [yaw, pitch]
 }
 
@@ -535,7 +537,7 @@ function turnHead(s: BehaviourState, [yaw, pitch]: Gaze, dt: number): number {
 /** The head tips (begging, curious) and leans into a caress or a brush. */
 function tiltHead(s: BehaviourState, f: Frame, input: BehaviourInput): void {
   if (f.begging) {
-    s.tilt = BEG_TILT * (Math.sin(f.t * 1.3) >= 0 ? 1 : -1)
+    s.tilt = Math.sin(f.t * 1.3) >= 0 ? BEG_TILT : -BEG_TILT
     s.tiltT = Math.max(s.tiltT, 0.2)
     s.perk = Math.max(s.perk, 0.5)
   }
@@ -544,7 +546,8 @@ function tiltHead(s: BehaviourState, f: Frame, input: BehaviourInput): void {
   const leanT = f.petHead
     ? clamp(input.petHeadX * 4, -0.3, 0.3)
     : f.brushed
-      ? BRUSH_LEAN * f.persona.cuddly * input.brush!.side
+      ? // Stryker disable next-line ArithmeticOperator: side is +1 or -1, so dividing by it is multiplying
+        BRUSH_LEAN * f.persona.cuddly * input.brush!.side
       : 0
   s.lean = damp(s.lean, leanT, 4, f.dt)
   spring(s.roll, s.tilt + s.lean, 40, 10, f.dt)
@@ -584,6 +587,7 @@ function stepEyes(
     s.blinkT = 1.8 + random() * 4.5
   }
   s.blink = Math.max(0, s.blink - dt)
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: at blink 0 the sine is 0 to within 1e-16
   const blinkLid = s.blink > 0 ? Math.sin((1 - s.blink / BLINK) * Math.PI) : 0
   s.bliss = damp(s.bliss, f.petHead ? 0.6 : 0, 5, dt)
   const shut = Math.max(blinkLid, s.bliss)
@@ -607,6 +611,7 @@ function neckRot(s: BehaviourState, f: Frame, body: BodyPose, br: number): Rot {
   const bw = M.bellyW
   return [
     (s.pitch.x * 0.4 - body.pitch * NECK_LEVEL) * aw + br * 0.01 + 1.05 * bw + SLEEP.neck[0] * sw,
+    // Stryker disable next-line ArithmeticOperator: sleepSide is -1 or +1
     s.yaw.x * 0.35 * (1 - bw) * aw + SLEEP.neck[1] * M.sleepSide * sw,
     s.roll.x * 0.3 * aw,
   ]
@@ -619,6 +624,7 @@ function headRot(s: BehaviourState, f: Frame, body: BodyPose): Rot {
   return [
     (s.pitch.x * 0.6 * (1 - bw) + sniffNod(s, M, f.t) - body.pitch * HEAD_LEVEL) * aw +
       SLEEP.head[0] * sw,
+    // Stryker disable next-line ArithmeticOperator: sleepSide is -1 or +1
     (s.yaw.x * 0.6 * (1 - bw) + 0.55 * bw) * aw + SLEEP.head[1] * M.sleepSide * sw,
     s.roll.x * 0.7 * aw,
   ]
@@ -671,6 +677,7 @@ function stepDig(s: BehaviourState, f: Frame): void {
   s.dig = damp(s.dig, f.motion.pose === 'dig' ? 1 : 0, 8, f.dt)
   for (let i = 0; i < 2; i++) {
     // 1 at the reach, 0 at the pull; the other paw half a stroke behind
+    // Stryker disable next-line ArithmeticOperator: cosine repeats every turn, so a half turn either way is the same phase
     const k = 0.5 + 0.5 * Math.cos(f.t * 2 * Math.PI * DIG.hz + i * Math.PI),
       leg = s.digLegs[i]!
     for (let j = 0; j < 3; j++) leg[j] = DIG.pull[j]! + (DIG.reach[j]! - DIG.pull[j]!) * k
@@ -801,7 +808,7 @@ function earPoses(
 ): EarPose[] {
   const ear = rig.ear === 'floppy' ? floppyEar : erectEar
   return rig.earSides.map((side, i) => {
-    const tw = s.twitch > 0 && s.twitchSide === i ? Math.sin((s.twitch / 0.25) * Math.PI) : 0
+    const tw = s.twitchSide === i ? Math.sin((s.twitch / 0.25) * Math.PI) : 0
     return ear(s, f, body, drive, side, s.ears[i]!, tw)
   })
 }
@@ -813,7 +820,7 @@ const tongueOut = (s: BehaviourState, f: Frame, fetch: FetchState) =>
 /** Yawn: opens wide slowly, shuts the eyes and comes back; returns how wide. */
 function stepYawn(s: BehaviourState, dt: number): number {
   s.yawnT = Math.max(0, s.yawnT - dt)
-  const yawn = s.yawnT > 0 ? Math.sin((1 - s.yawnT / YAWN) * Math.PI) ** 2 : 0
+  const yawn = Math.sin((s.yawnT / YAWN) * Math.PI) ** 2
   s.yawnEyes = yawn * 0.85
   return yawn
 }
