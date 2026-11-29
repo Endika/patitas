@@ -45,8 +45,7 @@ export interface PoseStep {
   dur: number
 }
 
-const poseDef = (p: PoseId): PoseDef | undefined =>
-  p === 'stand' || p === 'sit' || p === 'dig' ? undefined : POSES[p]
+const poseDef = (p: PoseId): PoseDef | undefined => (POSES as Partial<Record<PoseId, PoseDef>>)[p]
 
 /** Without `dur`, a trick lasts its POSE_TIME and sleep lasts until something stands it up. */
 export function setPose(
