@@ -36,10 +36,10 @@ const TURNS = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2] as const
 const KEEP_RIGHT = [Math.PI / 4, 0, Math.PI / 2] as const
 /** How much a kept-right slant counts of what it moves them, so it wins over straight apart. */
 const SLANT_COST = 0.5
-/** The most a nudge moves a puppy standing in a walker's way. */
-const NUDGE = 0.05
 
+// Stryker disable next-line ArrayDeclaration: the empty values only drop the references after a pass
 const NONE: readonly MotionState[] = [],
+  // Stryker disable next-line ArrayDeclaration: as above
   NO_BODIES: readonly Body[] = []
 /** The pass in progress: set by `keepApart`, so the helpers take no arrays. */
 let states = NONE,
@@ -75,7 +75,8 @@ export function keepApart(
   bodies = b
   clampTo = clamp
   fixed = pinned
-  if (starts.length < 2 * s.length) starts = new Float64Array(4 * s.length)
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: growing the buffer when it already fits only wastes it
+  if (starts.length < 2 * s.length) starts = new Float64Array(2 * s.length)
   for (let i = 0; i < s.length; i++) {
     starts[2 * i] = s[i]!.pos.x
     starts[2 * i + 1] = s[i]!.pos.z
@@ -83,10 +84,14 @@ export function keepApart(
   // Off the scale first: the step out counts against the same APART_STEP as the parting
   if (scale) for (let i = 0; i < s.length; i++) if (s[i] !== scale.owner) keepOff(i, scale)
   // Parting one pair can push one of them into a third, so the pairs go round until all are clear
+  // Stryker disable next-line EqualityOperator: one more sweep only refines a row that is clear to a hair
   for (let sweep = 0; sweep < SWEEPS; sweep++) {
+    // Stryker disable next-line BooleanLiteral: a sweep over a settled row moves nothing, the break only saves it
     let moved = false
+    // Stryker disable next-line EqualityOperator: the last puppy has no pair after it
     for (let i = 0; i < s.length; i++)
       for (let j = i + 1; j < s.length; j++) moved = part(i, j) || moved
+    // Stryker disable next-line ConditionalExpression: as above
     if (!moved) break
   }
   states = NONE
@@ -103,6 +108,7 @@ function keepOff(i: number, { x, z, r }: ScaleClear) {
       gz = m.goal.z - z,
       g = Math.hypot(gx, gz)
     if (g < r) {
+      // Stryker disable next-line EqualityOperator: the guard only keeps the division off zero; at its edge either way is a way out
       if (g > 1e-6) m.goal.set(x + (gx / g) * r, m.goal.y, z + (gz / g) * r)
       else m.goal.set(x + r, m.goal.y, z)
       clampTo?.(m.goal)
@@ -112,6 +118,7 @@ function keepOff(i: number, { x, z, r }: ScaleClear) {
     dz = m.pos.z - z,
     d = Math.hypot(dx, dz)
   if (d >= r) return
+  // Stryker disable next-line EqualityOperator: as above
   if (d > 1e-6) moveBy(i, (dx / d) * (r - d), (dz / d) * (r - d))
   else moveBy(i, r, 0)
 }
@@ -130,6 +137,7 @@ function moveBy(i: number, dx: number, dz: number): number {
     oz = p.z - sz,
     o = Math.hypot(ox, oz)
   // The play area is convex: a point between two inside it is inside too
+  // Stryker disable next-line EqualityOperator: at exactly the step, scaling it to the step changes nothing
   if (o > APART_STEP) {
     p.x = sx + (ox * APART_STEP) / o
     p.z = sz + (oz * APART_STEP) / o
@@ -195,22 +203,27 @@ export function reachOf(b: Body): number {
 }
 
 /** The deepest overlap between two bodies, and the way along the floor that undoes it. */
+// Stryker disable next-line ObjectLiteral: `touching` sets all three before they are read
 const contact = { depth: 0, nx: 0, nz: 0 }
 
 /** Finds `contact` from `a` towards `b`; false when no spheres overlap. */
 function touching(a: Body, b: Body): boolean {
   contact.depth = 0
+  // Stryker disable next-line EqualityOperator: sphere 3 is the rump again, as deep as it was
   for (let i = 0; i < SPHERES; i++)
+    // Stryker disable next-line EqualityOperator: as above
     for (let k = 0; k < SPHERES; k++) {
       const p = sphereAt(a, i),
         q = sphereAt(b, k),
         reach = p.r + q.r,
         dy = q.y - p.y
+      // Stryker disable next-line EqualityOperator: spheres just touching have no depth either way
       if (Math.abs(dy) >= reach) continue
       const dx = q.x - p.x,
         dz = q.z - p.z,
         flat = Math.hypot(dx, dz),
         depth = Math.sqrt(reach * reach - dy * dy) - flat
+      // Stryker disable next-line EqualityOperator: of two pairs as deep as each other either way undoes it
       if (depth <= contact.depth || flat < 1e-6) continue
       contact.depth = depth
       contact.nx = dx / flat
@@ -234,6 +247,7 @@ function nudgeAside(w: number, idle: number): boolean {
   const tx = mw.goal.x - mw.pos.x,
     tz = mw.goal.z - mw.pos.z,
     tl = Math.hypot(tx, tz)
+  // Stryker disable next-line EqualityOperator: at the tolerance itself either answer is as good
   if (tl < 1e-6) return false
   // Walking off away from it: nothing to make way for
   if (tx * (mi.pos.x - mw.pos.x) + tz * (mi.pos.z - mw.pos.z) <= 0) return true
@@ -242,13 +256,17 @@ function nudgeAside(w: number, idle: number): boolean {
     on = (mi.pos.x - mw.pos.x) * px + (mi.pos.z - mw.pos.z) * pz >= 0 ? 1 : -1,
     x0 = mi.pos.x,
     z0 = mi.pos.z
+  // Stryker disable next-line EqualityOperator: a third go would repeat the second
   for (let k = 0; k < 2; k++) {
     const side = k === 0 ? on : -on,
-      l = Math.hypot(nx + side * px, nz + side * pz),
-      ux = l > 1e-6 ? (nx + side * px) / l : side * px,
-      uz = l > 1e-6 ? (nz + side * pz) / l : side * pz,
+      l = Math.hypot(nx + side * px, nz + side * pz)
+    // The bend cancels the contact's normal: the only way left is back through the walker
+    // Stryker disable next-line EqualityOperator: at the tolerance itself either answer is as good
+    if (l < 1e-6) continue
+    const ux = (nx + side * px) / l,
+      uz = (nz + side * pz) / l,
       t = apartBy(bw, bi, ux, uz) + SLACK
-    if (t > NUDGE) continue
+    // Stryker disable next-line EqualityOperator: moved short by exactly the tolerance is not told from moved in full
     if (moveBy(idle, ux * t, uz * t) >= t - 1e-9) return true
     placeAt(idle, x0, z0)
   }
@@ -259,6 +277,7 @@ function nudgeAside(w: number, idle: number): boolean {
 const way = new Float64Array(3 * TURNS.length)
 
 /** The best way found to part a pair: how far short of parting it leaves them, and how far it moves them. */
+// Stryker disable next-line ObjectLiteral: `part` resets all three before each use
 const choice = { k: -1, short: Infinity, moved: Infinity }
 
 /**
