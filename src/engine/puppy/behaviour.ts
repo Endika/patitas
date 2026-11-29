@@ -332,6 +332,505 @@ const spring = (s: Spring, target: number, k: number, c: number, dt: number) => 
 
 const tmp = new THREE.Vector3()
 
+type BathInput = NonNullable<BehaviourInput['bath']>
+type Gaze = [yaw: number, pitch: number]
+
+/** What this frame's input means for the puppy, worked out once. */
+interface Frame {
+  now: number
+  dt: number
+  t: number
+  persona: Persona
+  motion: MotionState
+  task: FetchState['task']
+  petting: boolean
+  zone: ZoneId | null
+  petHead: boolean
+  asleep: boolean
+  /** How asleep it is, 0 to 1, and how awake. */
+  sw: number
+  aw: number
+  eating: boolean
+  begging: boolean
+  splashing: boolean
+  greeting: boolean
+  bath: BathInput | null
+  dislikesBath: boolean
+  hatesBath: boolean
+  rubbed: boolean
+  brushed: boolean
+}
+
+function readFrame(
+  rig: BehaviourRig,
+  s: BehaviourState,
+  input: BehaviourInput,
+  dt: number,
+  t: number,
+): Frame {
+  const { now, motion } = input
+  const persona = rig.persona
+  const petting = input.petting && now - s.petLast < PET_GRACE
+  const zone = petting ? s.zone : null
+  const sw = motion.sleepW
+  const bath = input.bath && input.bath.phase !== 'off' ? input.bath : null
+  return {
+    now,
+    dt,
+    t,
+    persona,
+    motion,
+    task: input.fetch.task,
+    petting,
+    zone,
+    petHead: zone === 'head' || zone === 'ears',
+    asleep: motion.pose === 'sleep',
+    sw,
+    aw: 1 - sw,
+    eating: input.routine === 'eating',
+    begging: input.routine === 'begging',
+    splashing: input.routine === 'splashing',
+    greeting: input.routine === 'greeting' || input.routine === 'greeted',
+    bath,
+    dislikesBath: persona.bath < BATH_DISLIKE,
+    hatesBath: persona.bath < BATH_HATE,
+    rubbed: !!bath?.touched,
+    brushed: !!input.brush?.touched,
+  }
+}
+
+/** Being rubbed in a bath it dislikes makes it look away, and one it hates, wriggle. */
+function reactToBath(s: BehaviourState, f: Frame): void {
+  if (f.rubbed && !s.bathRubbed && f.dislikesBath) s.lookAwayT = LOOK_AWAY
+  if (f.rubbed && !s.bathRubbed && f.hatesBath) s.wriggleT = WRIGGLE
+  s.bathRubbed = f.rubbed
+  s.lookAwayT = Math.max(0, s.lookAwayT - f.dt)
+  s.wriggleT = Math.max(0, s.wriggleT - f.dt)
+  s.earsBack = damp(s.earsBack, f.bath && f.dislikesBath ? 1 : 0, 6, f.dt)
+}
+
+/** A happy puppy lying down turns over for a rub on its back or belly. */
+function rollOverForRub(s: BehaviourState, f: Frame): void {
+  const M = f.motion
+  if ((f.zone === 'belly' || f.zone === 'back') && M.pose === 'lie' && s.happy > 0.4)
+    setPose(M, 'belly')
+  if (M.pose === 'belly' && f.zone) M.poseT = Math.min(M.poseT, 1)
+}
+
+/** A point `reach` metres ahead of the puppy at height `y`. */
+function ahead(target: THREE.Vector3, M: MotionState, reach: number, y: number): THREE.Vector3 {
+  return target.set(M.pos.x + Math.sin(M.heading) * reach, y, M.pos.z + Math.cos(M.heading) * reach)
+}
+
+/** Nothing to look at: now and then it picks the camera or a spot nearby, and may sit, yawn, sniff or tilt. */
+function idleGaze(
+  target: THREE.Vector3,
+  s: BehaviourState,
+  f: Frame,
+  camera: Vec3,
+  random: () => number,
+): THREE.Vector3 {
+  const M = f.motion,
+    P = f.persona
+  s.idleT -= f.dt
+  if (s.idleT <= 0 && !f.asleep) {
+    const r = random()
+    s.idleT = 1.8 + random() * 2.8
+    s.idleCam = r < 0.5
+    if (!s.idleCam)
+      s.idle.set(
+        M.pos.x + (random() - 0.5) * 2.4,
+        0.25 + random() * 0.8,
+        M.pos.z + 1 + random() * 0.6,
+      )
+    // Before lying down from boredom it sits for a while
+    if (M.pose === 'stand' && random() < 0.12 * P.cuddly)
+      setPose(M, 'sit', 2.5 + random() * 3, { pose: 'lie', dur: 6 + random() * 6 })
+    if (random() < 0.06) s.yawnT = YAWN
+    if (r > 0.82 - 0.1 * P.curious && r < 0.92) s.sniffT = 2.2
+    else if (r >= 0.92 - 0.06 * P.curious) {
+      s.tilt = random() < 0.5 ? 0.36 : -0.36
+      s.tiltT = 1.3
+      s.perk = 1
+    }
+  }
+  return target.copy(s.idleCam ? camera : s.idle)
+}
+
+/** The world point it looks at, by what it is busy with. */
+function lookTarget(
+  s: BehaviourState,
+  f: Frame,
+  input: BehaviourInput,
+  random: () => number,
+): THREE.Vector3 {
+  const { motion: M, task } = f
+  const { fetch, ball } = input
+  const target = new THREE.Vector3()
+  if (f.eating || f.splashing) return ahead(target, M, 0.45, 0.05)
+  // Nose to the other's nose, ahead at its own height
+  if (f.greeting) return ahead(target, M, 1.2, 0.3)
+  if (f.begging || f.bath || input.brush) return target.copy(input.camera)
+  if (task === 'wait' || task === 'chase' || fetch.watch) return target.copy(ball.pos)
+  if (task === 'present' || (f.petting && f.petHead)) return target.copy(input.camera)
+  if (f.petting) return target.copy(s.petPoint)
+  const sincePointer = f.now - s.pointerAt
+  if (task === 'return' || (M.speed > 0.1 && sincePointer > POINTER_ATTENTION))
+    return ahead(target, M, 1.2, 0.3)
+  if (sincePointer < POINTER_ATTENTION) return target.copy(s.pointerLook)
+  return idleGaze(target, s, f, input.camera, random)
+}
+
+/** Yaw and pitch of the head towards `target` in the puppy's frame; the body only turns about Y. */
+function gazeToward(rig: BehaviourRig, M: MotionState, target: THREE.Vector3): Gaze {
+  const dx = target.x - M.pos.x,
+    dz = target.z - M.pos.z,
+    c = Math.cos(M.heading),
+    sn = Math.sin(M.heading)
+  tmp.set(dx * c - dz * sn, target.y, dx * sn + dz * c).sub(rig.look)
+  return [
+    clamp(Math.atan2(tmp.x, tmp.z), -1.1, 1.1),
+    clamp(-Math.atan2(tmp.y, Math.hypot(tmp.x, tmp.z)), -0.55, 0.7),
+  ]
+}
+
+/** What it is doing bends the way it holds its head: sniffing, being petted, grabbing, eating, digging. */
+function gazeForActivity(s: BehaviourState, f: Frame, [yaw, pitch]: Gaze): Gaze {
+  const M = f.motion
+  s.sniffT = Math.max(0, s.sniffT - f.dt)
+  if (s.sniffT > 0 && f.task === 'free' && !M.active) {
+    pitch = 0.62
+    yaw *= 0.4
+  }
+  if (f.zone === 'chest') pitch -= 0.4
+  if (f.zone === 'muzzle') pitch = Math.max(pitch, 0.15)
+  if (f.task === 'grab') {
+    pitch = 1.35
+    yaw = 0
+  }
+  if (f.eating) {
+    pitch = EAT_PITCH + EAT_BOB.amp * Math.sin(f.t * 2 * Math.PI * EAT_BOB.hz)
+    yaw = 0
+  }
+  if (f.splashing) {
+    pitch = MUD_PITCH + MUD_NOD.amp * Math.sin(f.t * 2 * Math.PI * MUD_NOD.hz)
+    yaw *= 0.3
+  }
+  if (M.pose === 'dig') {
+    pitch = DIG.pitch
+    yaw = 0
+  }
+  if (s.lookAwayT > 0) yaw = -Math.sign(yaw || 1) * LOOK_AWAY_YAW
+  return [yaw, pitch]
+}
+
+/** Springs the head to the gaze; returns how hard the head is turning, which swings the ears. */
+function turnHead(s: BehaviourState, [yaw, pitch]: Gaze, dt: number): number {
+  spring(s.yaw, yaw, 55, 12, dt)
+  spring(s.pitch, pitch, 55, 12, dt)
+  const yawAcc = (s.yaw.v - s.lastYawV) / Math.max(dt, 1e-3)
+  s.lastYawV = s.yaw.v
+  return yawAcc
+}
+
+/** The head tips (begging, curious) and leans into a caress or a brush. */
+function tiltHead(s: BehaviourState, f: Frame, input: BehaviourInput): void {
+  if (f.begging) {
+    s.tilt = BEG_TILT * (Math.sin(f.t * 1.3) >= 0 ? 1 : -1)
+    s.tiltT = Math.max(s.tiltT, 0.2)
+    s.perk = Math.max(s.perk, 0.5)
+  }
+  s.tiltT = Math.max(0, s.tiltT - f.dt)
+  if (s.tiltT === 0) s.tilt = 0
+  const leanT = f.petHead
+    ? clamp(input.petHeadX * 4, -0.3, 0.3)
+    : f.brushed
+      ? BRUSH_LEAN * f.persona.cuddly * input.brush!.side
+      : 0
+  s.lean = damp(s.lean, leanT, 4, f.dt)
+  spring(s.roll, s.tilt + s.lean, 40, 10, f.dt)
+  s.perk = Math.max(0, s.perk - f.dt * 0.8)
+}
+
+/** Mood drifts down when left alone and rises with a rub in the bath or a brush. */
+function stepHappy(s: BehaviourState, f: Frame): void {
+  const { dt, persona: P } = f
+  s.happy = Math.max(0.12, s.happy - dt * (f.petting || f.task !== 'free' ? 0 : 0.012))
+  if (f.rubbed) s.happy = Math.min(1, s.happy + dt * BATH_JOY * Math.max(0, (P.bath - 0.5) * 2))
+  if (f.brushed) s.happy = Math.min(1, s.happy + dt * (BRUSH_JOY + BRUSH_FONDNESS * P.cuddly))
+}
+
+/** Panting, breathing and the wag clock; returns the breath's sine. */
+function stepBreath(s: BehaviourState, f: Frame, body: BodyPose): number {
+  const { dt, sw } = f
+  s.pant = damp(s.pant, !f.asleep && (s.happy > 0.62 || body.k > 0.5) ? 1 : 0, 2, dt)
+  s.breath += dt * (1.6 + s.pant * 6.5 + (SLEEP.breath - 1.6 - s.pant * 6.5) * sw)
+  s.wag += dt * (4.5 + 11 * s.happy) * (0.7 + 0.5 * f.persona.energy)
+  return Math.sin(s.breath)
+}
+
+/** How far the tail wags: a happy puppy wags wide. */
+const wagAmp = (s: BehaviourState) => 0.1 + 0.62 * s.happy
+
+/** Blinks, bliss and darting glances; returns the lids. */
+function stepEyes(
+  s: BehaviourState,
+  f: Frame,
+  random: () => number,
+): { lid: number; lowLid: number } {
+  const { dt } = f
+  s.blinkT -= dt
+  if (s.blinkT <= 0) {
+    s.blink = BLINK
+    s.blinkT = 1.8 + random() * 4.5
+  }
+  s.blink = Math.max(0, s.blink - dt)
+  const blinkLid = s.blink > 0 ? Math.sin((1 - s.blink / BLINK) * Math.PI) : 0
+  s.bliss = damp(s.bliss, f.petHead ? 0.6 : 0, 5, dt)
+  const shut = Math.max(blinkLid, s.bliss)
+  s.saccT -= dt
+  if (s.saccT <= 0) {
+    s.saccT = 0.4 + random() * 1.2
+    s.sacc = { x: (random() - 0.5) * 0.06, y: (random() - 0.5) * 0.04 }
+  }
+  return {
+    lid: LID_OPEN + (LID_SHUT - LID_OPEN) * Math.max(shut, s.yawnEyes, f.sw),
+    lowLid: LOW_LID - 0.14 * s.bliss,
+  }
+}
+
+const sniffNod = (s: BehaviourState, M: MotionState, t: number) =>
+  s.sniffT > 0 && !M.active ? Math.sin(t * 15) * 0.025 : 0
+
+function neckRot(s: BehaviourState, f: Frame, body: BodyPose, br: number): Rot {
+  const { sw, aw } = f
+  const M = f.motion
+  const bw = M.bellyW
+  return [
+    (s.pitch.x * 0.4 - body.pitch * NECK_LEVEL) * aw + br * 0.01 + 1.05 * bw + SLEEP.neck[0] * sw,
+    s.yaw.x * 0.35 * (1 - bw) * aw + SLEEP.neck[1] * M.sleepSide * sw,
+    s.roll.x * 0.3 * aw,
+  ]
+}
+
+function headRot(s: BehaviourState, f: Frame, body: BodyPose): Rot {
+  const { sw, aw } = f
+  const M = f.motion
+  const bw = M.bellyW
+  return [
+    (s.pitch.x * 0.6 * (1 - bw) + sniffNod(s, M, f.t) - body.pitch * HEAD_LEVEL) * aw +
+      SLEEP.head[0] * sw,
+    (s.yaw.x * 0.6 * (1 - bw) + 0.55 * bw) * aw + SLEEP.head[1] * M.sleepSide * sw,
+    s.roll.x * 0.7 * aw,
+  ]
+}
+
+const shakeTimeOf = (bath: BathInput | null) => (bath?.phase === 'shake' ? bath.t : -1)
+
+/** The roll of shaking itself dry; cut short, it settles back rather than snapping upright. */
+function stepShakeRoll(s: BehaviourState, shakeT: number, dt: number): number {
+  s.shakeRoll =
+    shakeT >= 0
+      ? SHAKE_ROLL *
+        Math.sin(shakeT * 2 * Math.PI * SHAKE_HZ) *
+        sm(0, SHAKE_EASE, shakeT) *
+        (1 - sm(SHAKE_TIME - SHAKE_EASE, SHAKE_TIME, shakeT))
+      : damp(s.shakeRoll, 0, SHAKE_SETTLE, dt)
+  return s.shakeRoll
+}
+
+/** Wet, it trembles; more if it hates the bath, and not while it shakes. */
+function trembleRoll(f: Frame, shakeT: number, wet: number): number {
+  if (shakeT >= 0) return 0
+  return (
+    TREMBLE *
+    (f.hatesBath ? HATE_TREMBLE : 1) *
+    sm(DAMP, 0.6, wet) *
+    f.aw *
+    Math.sin(f.t * 2 * Math.PI * TREMBLE_HZ)
+  )
+}
+
+const wriggleRoll = (s: BehaviourState, t: number) =>
+  WRIGGLE_ROLL * (s.wriggleT / WRIGGLE) * Math.sin(t * 2 * Math.PI * WRIGGLE_HZ)
+
+/** On its side from the start of the roll, then wriggling towards its back and down again. */
+const rollingRoll = (M: MotionState) =>
+  M.rollW * (ROLL.side + ROLL.wriggle * (0.5 - 0.5 * Math.cos(M.poseT * 2 * Math.PI * ROLL.hz)))
+
+function spineRot(s: BehaviourState, f: Frame, body: BodyPose, extraRoll: number): Rot {
+  const M = f.motion
+  return [
+    body.pitch * (1 - M.fk),
+    s.yaw.x * 0.08 * (1 - M.fk),
+    body.roll * (1 - M.fk) + M.bellyW * 2.7 + extraRoll,
+  ]
+}
+
+/** The front legs scrape in turn while it digs, written in place. */
+function stepDig(s: BehaviourState, f: Frame): void {
+  s.dig = damp(s.dig, f.motion.pose === 'dig' ? 1 : 0, 8, f.dt)
+  for (let i = 0; i < 2; i++) {
+    // 1 at the reach, 0 at the pull; the other paw half a stroke behind
+    const k = 0.5 + 0.5 * Math.cos(f.t * 2 * Math.PI * DIG.hz + i * Math.PI),
+      leg = s.digLegs[i]!
+    for (let j = 0; j < 3; j++) leg[j] = DIG.pull[j]! + (DIG.reach[j]! - DIG.pull[j]!) * k
+  }
+}
+
+/** The scratch reflex: after a steady caress on the back the hind leg moves on its own. */
+function stepScratch(s: BehaviourState, f: Frame): void {
+  s.scratch = damp(
+    s.scratch,
+    (f.zone === 'back' || f.zone === 'belly') &&
+      f.now - s.petStart > SCRATCH_AFTER &&
+      !f.motion.active
+      ? 1
+      : 0,
+    6,
+    f.dt,
+  )
+}
+
+/** Rump wiggle with the tail, and the scratch. */
+function pelvisRot(s: BehaviourState, f: Frame, body: BodyPose, amp: number): Rot {
+  return [
+    0,
+    -amp * 0.1 * Math.sin(s.wag) * (1 - body.k),
+    Math.sin(f.t * 0.5) * 0.012 + s.scratch * 0.06,
+  ]
+}
+
+/** Higher when running, resting on the floor when sitting, wrapped round the body asleep. */
+function tailRot(
+  rig: BehaviourRig,
+  s: BehaviourState,
+  f: Frame,
+  body: BodyPose,
+  amp: number,
+): [Rot, Rot, Rot] {
+  const { sw, aw } = f
+  const M = f.motion
+  const curl = rig.tail === 'curl' ? 0.45 : 1
+  const [tx, ty0, ty1, ty2] = SLEEP.tail
+  return [
+    [
+      (-0.1 * s.happy - 0.3 * body.k + 0.5 * (M.sit + 0.8 * M.fk) * curl) * aw + tx * sw,
+      amp * curl * Math.sin(s.wag) * aw + ty0 * sw,
+      0,
+    ],
+    [0, amp * curl * 0.7 * Math.sin(s.wag - 0.7) * aw + ty1 * sw, 0],
+    [0, amp * curl * 0.5 * Math.sin(s.wag - 1.4) * aw + ty2 * sw, 0],
+  ]
+}
+
+/** Now and then one ear twitches. */
+function stepTwitch(s: BehaviourState, dt: number, random: () => number): void {
+  s.twitchT -= dt
+  if (s.twitchT <= 0) {
+    s.twitchT = 3 + random() * 5
+    s.twitch = 0.25
+    s.twitchSide = random() < 0.5 ? 0 : 1
+  }
+  s.twitch = Math.max(0, s.twitch - dt)
+}
+
+/** What swings the ears this frame. */
+interface EarDrive {
+  yawAcc: number
+  br: number
+  shakeRoll: number
+}
+
+type EarPose = { base: Rot; tip: Rot }
+
+/** A floppy ear: the base follows the head with some lag; the tip trails, folds and settles back. */
+function floppyEar(
+  s: BehaviourState,
+  f: Frame,
+  body: BodyPose,
+  drive: EarDrive,
+  side: number,
+  st: EarSpring,
+  tw: number,
+): EarPose {
+  const { dt } = f
+  const M = f.motion
+  const tgt =
+    s.perk * 0.14 +
+    (f.petHead ? 0.06 : 0) +
+    tw * 0.08 +
+    body.k * 0.08 +
+    Math.abs(drive.shakeRoll) * 0.5
+  st.v += ((tgt - st.a) * 70 - st.v * 9 - side * drive.yawAcc * 0.004 - M.bobAcc * 0.003) * dt
+  st.a += st.v * dt
+  st.tv +=
+    ((0 - st.ta) * 45 - st.tv * 5 - st.v * 0.9 - side * drive.yawAcc * 0.005 - M.bobAcc * 0.006) *
+    dt
+  st.ta += st.tv * dt
+  st.ta = clamp(st.ta, -0.6, 0.6)
+  return {
+    base: [-s.perk * 0.06 + drive.br * 0.006 - body.k * 0.1 - 0.35 * s.earsBack, 0, side * st.a],
+    tip: [-body.k * 0.15 - Math.abs(st.ta) * 0.3, 0, side * st.ta],
+  }
+}
+
+/** An erect ear: up and alert, flat back when the puppy minds the bath, pinned while it is stroked. */
+function erectEar(
+  s: BehaviourState,
+  f: Frame,
+  body: BodyPose,
+  drive: EarDrive,
+  side: number,
+  st: EarSpring,
+  tw: number,
+): EarPose {
+  const up = f.petHead ? -0.6 : s.perk * 0.12 + tw * 0.2 - body.k * 0.35
+  const tgt = up + (-0.6 - up) * s.earsBack
+  st.v += ((tgt - st.a) * 120 - st.v * 11 - side * drive.yawAcc * 0.004) * f.dt
+  st.a += st.v * f.dt
+  return { base: [st.a, 0, side * (f.petHead ? 0.18 : 0)], tip: [0, 0, 0] }
+}
+
+/** Sprung ears: they swing when the head turns and bounce when running. */
+function earPoses(
+  rig: BehaviourRig,
+  s: BehaviourState,
+  f: Frame,
+  body: BodyPose,
+  drive: EarDrive,
+): EarPose[] {
+  const ear = rig.ear === 'floppy' ? floppyEar : erectEar
+  return rig.earSides.map((side, i) => {
+    const tw = s.twitch > 0 && s.twitchSide === i ? Math.sin((s.twitch / 0.25) * Math.PI) : 0
+    return ear(s, f, body, drive, side, s.ears[i]!, tw)
+  })
+}
+
+/** Pants with the mouth open; closed on the ball or the food. */
+const tongueOut = (s: BehaviourState, f: Frame, fetch: FetchState) =>
+  fetch.holding || f.eating ? 0 : sm(0.3, 0.8, s.pant) * (0.88 + 0.12 * Math.sin(s.breath))
+
+/** Yawn: opens wide slowly, shuts the eyes and comes back; returns how wide. */
+function stepYawn(s: BehaviourState, dt: number): number {
+  s.yawnT = Math.max(0, s.yawnT - dt)
+  const yawn = s.yawnT > 0 ? Math.sin((1 - s.yawnT / YAWN) * Math.PI) ** 2 : 0
+  s.yawnEyes = yawn * 0.85
+  return yawn
+}
+
+/** Chewing is quick, so the jaw follows it closely; waiting for the ball it chatters. */
+function stepJaw(s: BehaviourState, f: Frame, fetch: FetchState, yawn: number, br: number): number {
+  const chatter = f.task === 'wait' ? 0.04 * Math.max(0, Math.sin(f.t * 7)) : 0
+  const jawT = f.eating
+    ? (CHEW / 2) * (1 - Math.cos(f.t * 2 * Math.PI * CHEW_HZ))
+    : fetch.holding || f.task === 'grab'
+      ? 0.12
+      : Math.max(s.pant * (0.04 + 0.01 * br), yawn * 0.2, chatter)
+  s.jaw = damp(s.jaw, jawT, f.eating ? 60 : 10, f.dt)
+  return s.jaw
+}
+
 /** One frame of the puppy's character: gaze, mood, blinking, ears, tail, mouth and the scratch reflex. */
 export function stepBehaviour(
   rig: BehaviourRig,
@@ -340,299 +839,49 @@ export function stepBehaviour(
   dt: number,
   t: number,
 ): BehaviourPose {
-  const { now, motion: M, body, fetch, ball } = input
+  const { motion: M, body, fetch } = input
   const random = input.random ?? Math.random
-  const P = rig.persona
-  const petting = input.petting && now - s.petLast < PET_GRACE
-  const zone = petting ? s.zone : null
-  const petHead = zone === 'head' || zone === 'ears'
-  const task = fetch.task
-  const asleep = M.pose === 'sleep',
-    sw = M.sleepW
-  const eating = input.routine === 'eating',
-    begging = input.routine === 'begging',
-    splashing = input.routine === 'splashing',
-    greeting = input.routine === 'greeting' || input.routine === 'greeted'
-  const bath = input.bath && input.bath.phase !== 'off' ? input.bath : null
-  const dislikesBath = P.bath < BATH_DISLIKE,
-    hatesBath = P.bath < BATH_HATE
-  const rubbed = !!bath?.touched,
-    brushed = !!input.brush?.touched
-  if (rubbed && !s.bathRubbed && dislikesBath) s.lookAwayT = LOOK_AWAY
-  if (rubbed && !s.bathRubbed && hatesBath) s.wriggleT = WRIGGLE
-  s.bathRubbed = rubbed
-  s.lookAwayT = Math.max(0, s.lookAwayT - dt)
-  s.wriggleT = Math.max(0, s.wriggleT - dt)
-  s.earsBack = damp(s.earsBack, bath && dislikesBath ? 1 : 0, 6, dt)
+  const f = readFrame(rig, s, input, dt, t)
+  reactToBath(s, f)
+  rollOverForRub(s, f)
 
-  if ((zone === 'belly' || zone === 'back') && M.pose === 'lie' && s.happy > 0.4)
-    setPose(M, 'belly')
-  if (M.pose === 'belly' && zone) M.poseT = Math.min(M.poseT, 1)
+  const target = lookTarget(s, f, input, random)
+  const yawAcc = turnHead(s, gazeForActivity(s, f, gazeToward(rig, M, target)), dt)
+  tiltHead(s, f, input)
 
-  // Where it looks
-  const target = new THREE.Vector3()
-  if (eating || splashing)
-    target.set(M.pos.x + Math.sin(M.heading) * 0.45, 0.05, M.pos.z + Math.cos(M.heading) * 0.45)
-  // Nose to the other's nose, ahead at its own height
-  else if (greeting)
-    target.set(M.pos.x + Math.sin(M.heading) * 1.2, 0.3, M.pos.z + Math.cos(M.heading) * 1.2)
-  else if (begging || bath || input.brush) target.copy(input.camera)
-  else if (task === 'wait' || task === 'chase' || fetch.watch) target.copy(ball.pos)
-  else if (task === 'present' || (petting && petHead)) target.copy(input.camera)
-  else if (petting) target.copy(s.petPoint)
-  else if (task === 'return' || (M.speed > 0.1 && now - s.pointerAt > POINTER_ATTENTION))
-    target.set(M.pos.x + Math.sin(M.heading) * 1.2, 0.3, M.pos.z + Math.cos(M.heading) * 1.2)
-  else if (now - s.pointerAt < POINTER_ATTENTION) target.copy(s.pointerLook)
-  else {
-    s.idleT -= dt
-    if (s.idleT <= 0 && !asleep) {
-      const r = random()
-      s.idleT = 1.8 + random() * 2.8
-      s.idleCam = r < 0.5
-      if (!s.idleCam)
-        s.idle.set(
-          M.pos.x + (random() - 0.5) * 2.4,
-          0.25 + random() * 0.8,
-          M.pos.z + 1 + random() * 0.6,
-        )
-      // Before lying down from boredom it sits for a while
-      if (M.pose === 'stand' && random() < 0.12 * P.cuddly)
-        setPose(M, 'sit', 2.5 + random() * 3, { pose: 'lie', dur: 6 + random() * 6 })
-      if (random() < 0.06) s.yawnT = YAWN
-      if (r > 0.82 - 0.1 * P.curious && r < 0.92) s.sniffT = 2.2
-      else if (r >= 0.92 - 0.06 * P.curious) {
-        s.tilt = random() < 0.5 ? 0.36 : -0.36
-        s.tiltT = 1.3
-        s.perk = 1
-      }
-    }
-    target.copy(s.idleCam ? input.camera : s.idle)
-  }
-  // Target in the puppy's frame (the body only turns about Y), relative to its look point
-  const dx = target.x - M.pos.x,
-    dz = target.z - M.pos.z,
-    c = Math.cos(M.heading),
-    sn = Math.sin(M.heading)
-  tmp.set(dx * c - dz * sn, target.y, dx * sn + dz * c).sub(rig.look)
-  let yawT = clamp(Math.atan2(tmp.x, tmp.z), -1.1, 1.1)
-  let pitchT = clamp(-Math.atan2(tmp.y, Math.hypot(tmp.x, tmp.z)), -0.55, 0.7)
-  s.sniffT = Math.max(0, s.sniffT - dt)
-  if (s.sniffT > 0 && task === 'free' && !M.active) {
-    pitchT = 0.62
-    yawT *= 0.4
-  }
-  if (zone === 'chest') pitchT -= 0.4
-  if (zone === 'muzzle') pitchT = Math.max(pitchT, 0.15)
-  if (task === 'grab') {
-    pitchT = 1.35
-    yawT = 0
-  }
-  if (eating) {
-    pitchT = EAT_PITCH + EAT_BOB.amp * Math.sin(t * 2 * Math.PI * EAT_BOB.hz)
-    yawT = 0
-  }
-  if (splashing) {
-    pitchT = MUD_PITCH + MUD_NOD.amp * Math.sin(t * 2 * Math.PI * MUD_NOD.hz)
-    yawT *= 0.3
-  }
-  if (M.pose === 'dig') {
-    pitchT = DIG.pitch
-    yawT = 0
-  }
-  if (s.lookAwayT > 0) yawT = -Math.sign(yawT || 1) * LOOK_AWAY_YAW
-  spring(s.yaw, yawT, 55, 12, dt)
-  spring(s.pitch, pitchT, 55, 12, dt)
-  const yawAcc = (s.yaw.v - s.lastYawV) / Math.max(dt, 1e-3)
-  s.lastYawV = s.yaw.v
+  stepHappy(s, f)
+  const br = stepBreath(s, f, body)
+  const amp = wagAmp(s)
+  const { lid, lowLid } = stepEyes(s, f, random)
 
-  // Head tilt and leaning into the hand
-  if (begging) {
-    s.tilt = BEG_TILT * (Math.sin(t * 1.3) >= 0 ? 1 : -1)
-    s.tiltT = Math.max(s.tiltT, 0.2)
-    s.perk = Math.max(s.perk, 0.5)
-  }
-  s.tiltT = Math.max(0, s.tiltT - dt)
-  if (s.tiltT === 0) s.tilt = 0
-  const leanT = petHead
-    ? clamp(input.petHeadX * 4, -0.3, 0.3)
-    : brushed
-      ? BRUSH_LEAN * P.cuddly * input.brush!.side
-      : 0
-  s.lean = damp(s.lean, leanT, 4, dt)
-  spring(s.roll, s.tilt + s.lean, 40, 10, dt)
-  s.perk = Math.max(0, s.perk - dt * 0.8)
-
-  // Happiness, breathing and panting
-  s.happy = Math.max(0.12, s.happy - dt * (petting || task !== 'free' ? 0 : 0.012))
-  if (rubbed) s.happy = Math.min(1, s.happy + dt * BATH_JOY * Math.max(0, (P.bath - 0.5) * 2))
-  if (brushed) s.happy = Math.min(1, s.happy + dt * (BRUSH_JOY + BRUSH_FONDNESS * P.cuddly))
-  s.pant = damp(s.pant, !asleep && (s.happy > 0.62 || body.k > 0.5) ? 1 : 0, 2, dt)
-  s.breath += dt * (1.6 + s.pant * 6.5 + (SLEEP.breath - 1.6 - s.pant * 6.5) * sw)
-  const br = Math.sin(s.breath)
-  s.wag += dt * (4.5 + 11 * s.happy) * (0.7 + 0.5 * P.energy)
-  const amp = 0.1 + 0.62 * s.happy
-
-  // Eyes
-  s.blinkT -= dt
-  if (s.blinkT <= 0) {
-    s.blink = BLINK
-    s.blinkT = 1.8 + random() * 4.5
-  }
-  s.blink = Math.max(0, s.blink - dt)
-  const blinkLid = s.blink > 0 ? Math.sin((1 - s.blink / BLINK) * Math.PI) : 0
-  s.bliss = damp(s.bliss, petHead ? 0.6 : 0, 5, dt)
-  const shut = Math.max(blinkLid, s.bliss)
-  s.saccT -= dt
-  if (s.saccT <= 0) {
-    s.saccT = 0.4 + random() * 1.2
-    s.sacc = { x: (random() - 0.5) * 0.06, y: (random() - 0.5) * 0.04 }
-  }
-  const lid = LID_OPEN + (LID_SHUT - LID_OPEN) * Math.max(shut, s.yawnEyes, sw)
-  const lowLid = LOW_LID - 0.14 * s.bliss
-
-  // Body, neck and head
-  const sniffNod = s.sniffT > 0 && !M.active ? Math.sin(t * 15) * 0.025 : 0
-  const bw = M.bellyW,
-    fk = M.fk
-  const aw = 1 - sw
-  const neck: Rot = [
-    (s.pitch.x * 0.4 - body.pitch * NECK_LEVEL) * aw + br * 0.01 + 1.05 * bw + SLEEP.neck[0] * sw,
-    s.yaw.x * 0.35 * (1 - bw) * aw + SLEEP.neck[1] * M.sleepSide * sw,
-    s.roll.x * 0.3 * aw,
-  ]
-  const head: Rot = [
-    (s.pitch.x * 0.6 * (1 - bw) + sniffNod - body.pitch * HEAD_LEVEL) * aw + SLEEP.head[0] * sw,
-    (s.yaw.x * 0.6 * (1 - bw) + 0.55 * bw) * aw + SLEEP.head[1] * M.sleepSide * sw,
-    s.roll.x * 0.7 * aw,
-  ]
-  const shakeT = bath?.phase === 'shake' ? bath.t : -1
-  // Cut short, the shake settles back rather than snapping upright
-  s.shakeRoll =
-    shakeT >= 0
-      ? SHAKE_ROLL *
-        Math.sin(shakeT * 2 * Math.PI * SHAKE_HZ) *
-        sm(0, SHAKE_EASE, shakeT) *
-        (1 - sm(SHAKE_TIME - SHAKE_EASE, SHAKE_TIME, shakeT))
-      : damp(s.shakeRoll, 0, SHAKE_SETTLE, dt)
-  const shakeRoll = s.shakeRoll
-  const tremble =
-    shakeT >= 0
-      ? 0
-      : TREMBLE *
-        (hatesBath ? HATE_TREMBLE : 1) *
-        sm(DAMP, 0.6, input.wet ?? 0) *
-        aw *
-        Math.sin(t * 2 * Math.PI * TREMBLE_HZ)
-  const wriggle = WRIGGLE_ROLL * (s.wriggleT / WRIGGLE) * Math.sin(t * 2 * Math.PI * WRIGGLE_HZ)
-  // On its side from the start of the roll, then wriggling towards its back and down again
-  const rolled =
-    M.rollW * (ROLL.side + ROLL.wriggle * (0.5 - 0.5 * Math.cos(M.poseT * 2 * Math.PI * ROLL.hz)))
-  const spine: Rot = [
-    body.pitch * (1 - fk),
-    s.yaw.x * 0.08 * (1 - fk),
-    body.roll * (1 - fk) + bw * 2.7 + rolled + shakeRoll + tremble + wriggle,
-  ]
-  s.dig = damp(s.dig, M.pose === 'dig' ? 1 : 0, 8, dt)
-  for (let i = 0; i < 2; i++) {
-    // 1 at the reach, 0 at the pull; the other paw half a stroke behind
-    const k = 0.5 + 0.5 * Math.cos(t * 2 * Math.PI * DIG.hz + i * Math.PI),
-      leg = s.digLegs[i]!
-    for (let j = 0; j < 3; j++) leg[j] = DIG.pull[j]! + (DIG.reach[j]! - DIG.pull[j]!) * k
-  }
-
-  // Rump wiggle with the tail, and the scratch reflex: the hind leg moves on its own
-  s.scratch = damp(
-    s.scratch,
-    (zone === 'back' || zone === 'belly') && now - s.petStart > SCRATCH_AFTER && !M.active ? 1 : 0,
-    6,
-    dt,
+  const shakeT = shakeTimeOf(f.bath)
+  const shakeRoll = stepShakeRoll(s, shakeT, dt)
+  const spine = spineRot(
+    s,
+    f,
+    body,
+    rollingRoll(M) + shakeRoll + trembleRoll(f, shakeT, input.wet ?? 0) + wriggleRoll(s, t),
   )
-  const pelvis: Rot = [
-    0,
-    -amp * 0.1 * Math.sin(s.wag) * (1 - body.k),
-    Math.sin(t * 0.5) * 0.012 + s.scratch * 0.06,
-  ]
-
-  // Tail: higher when running, resting on the floor when sitting
-  const curl = rig.tail === 'curl' ? 0.45 : 1
-  const [tx, ty0, ty1, ty2] = SLEEP.tail
-  const tail: [Rot, Rot, Rot] = [
-    [
-      (-0.1 * s.happy - 0.3 * body.k + 0.5 * (M.sit + 0.8 * fk) * curl) * aw + tx * sw,
-      amp * curl * Math.sin(s.wag) * aw + ty0 * sw,
-      0,
-    ],
-    [0, amp * curl * 0.7 * Math.sin(s.wag - 0.7) * aw + ty1 * sw, 0],
-    [0, amp * curl * 0.5 * Math.sin(s.wag - 1.4) * aw + ty2 * sw, 0],
-  ]
-
-  // Sprung ears: they swing when the head turns and bounce when running
-  s.twitchT -= dt
-  if (s.twitchT <= 0) {
-    s.twitchT = 3 + random() * 5
-    s.twitch = 0.25
-    s.twitchSide = random() < 0.5 ? 0 : 1
-  }
-  s.twitch = Math.max(0, s.twitch - dt)
-  const ears = rig.earSides.map((side, i) => {
-    const st = s.ears[i]!
-    const tw = s.twitch > 0 && s.twitchSide === i ? Math.sin((s.twitch / 0.25) * Math.PI) : 0
-    if (rig.ear === 'floppy') {
-      const tgt =
-        s.perk * 0.14 + (petHead ? 0.06 : 0) + tw * 0.08 + body.k * 0.08 + Math.abs(shakeRoll) * 0.5
-      // The base follows the head with some lag; the tip trails, folds and settles back
-      st.v += ((tgt - st.a) * 70 - st.v * 9 - side * yawAcc * 0.004 - M.bobAcc * 0.003) * dt
-      st.a += st.v * dt
-      st.tv +=
-        ((0 - st.ta) * 45 - st.tv * 5 - st.v * 0.9 - side * yawAcc * 0.005 - M.bobAcc * 0.006) * dt
-      st.ta += st.tv * dt
-      st.ta = clamp(st.ta, -0.6, 0.6)
-      return {
-        base: [
-          -s.perk * 0.06 + br * 0.006 - body.k * 0.1 - 0.35 * s.earsBack,
-          0,
-          side * st.a,
-        ] as Rot,
-        tip: [-body.k * 0.15 - Math.abs(st.ta) * 0.3, 0, side * st.ta] as Rot,
-      }
-    }
-    const up = petHead ? -0.6 : s.perk * 0.12 + tw * 0.2 - body.k * 0.35
-    const tgt = up + (-0.6 - up) * s.earsBack
-    st.v += ((tgt - st.a) * 120 - st.v * 11 - side * yawAcc * 0.004) * dt
-    st.a += st.v * dt
-    return { base: [st.a, 0, side * (petHead ? 0.18 : 0)] as Rot, tip: [0, 0, 0] as Rot }
-  })
-
-  // Mouth and tongue: pants with the mouth open and closes it on the ball
-  const tongue =
-    fetch.holding || eating ? 0 : sm(0.3, 0.8, s.pant) * (0.88 + 0.12 * Math.sin(s.breath))
-  // Yawn: opens wide slowly, shuts the eyes and comes back; waiting for the ball it chatters
-  s.yawnT = Math.max(0, s.yawnT - dt)
-  const yawn = s.yawnT > 0 ? Math.sin((1 - s.yawnT / YAWN) * Math.PI) ** 2 : 0
-  s.yawnEyes = yawn * 0.85
-  const chatter = task === 'wait' ? 0.04 * Math.max(0, Math.sin(t * 7)) : 0
-  const jawT = eating
-    ? (CHEW / 2) * (1 - Math.cos(t * 2 * Math.PI * CHEW_HZ))
-    : fetch.holding || task === 'grab'
-      ? 0.12
-      : Math.max(s.pant * (0.04 + 0.01 * br), yawn * 0.2, chatter)
-  // Chewing is quick: the jaw follows it closely
-  s.jaw = damp(s.jaw, jawT, eating ? 60 : 10, dt)
+  stepDig(s, f)
+  stepScratch(s, f)
+  stepTwitch(s, dt, random)
+  const yawn = stepYawn(s, dt)
+  const jaw = stepJaw(s, f, fetch, yawn, br)
 
   return {
     target,
-    zone,
-    neck,
-    head,
+    zone: f.zone,
+    neck: neckRot(s, f, body, br),
+    head: headRot(s, f, body),
     spine,
-    spineDy: body.y * (1 - fk) + M.poseY * fk,
+    spineDy: body.y * (1 - M.fk) + M.poseY * M.fk,
     chestDy: br * (0.0035 - s.pant * 0.0015),
-    pelvis,
+    pelvis: pelvisRot(s, f, body, amp),
     scratch: s.scratch,
-    tail,
-    ears,
-    jaw: s.jaw,
-    tongue,
+    tail: tailRot(rig, s, f, body, amp),
+    ears: earPoses(rig, s, f, body, { yawAcc, br, shakeRoll }),
+    jaw,
+    tongue: tongueOut(s, f, fetch),
     lid,
     lowLid,
     sacc: s.sacc,
