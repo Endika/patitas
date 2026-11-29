@@ -1,72 +1,10 @@
 import * as THREE from 'three'
-import type { Mess, MessKind, PlaceAccident } from '@/domain/care'
-import { clamp, type Vec3 } from '@/engine/math'
+import type { Mess } from '@/domain/care'
 import type { Underfoot } from '@/engine/puppy/dirt'
-import { PLAY, playHalf, playLocal, playWorld, type FixedCamera } from './camera'
-import { furnitureObstacles, inMud, inOval, type Spots } from './furniture'
+import type { FixedCamera } from './camera'
+import { cleanedBy, messLook, messWorld, MESS_R, tapDistance, HIT_PX } from './messes-logic'
 
-/** How far each kind reaches on the floor, for the paws that step in it. */
-export const MESS_R: Record<MessKind, number> = { pee: 0.1, poop: 0.06 }
-/** Half the side of the square a tap may land in: a fingertip and then some. */
-export const HIT_PX = 30
-/** Seconds the scoop or the cloth takes: it shrinks, fades and sparkles. */
-export const CLEAN_TIME = 0.4
-
-/** Seconds a puddle takes to spread, and a poop to plop down. */
-const SPREAD_TIME = 1.2,
-  PLOP_TIME = 0.25
-/** Accidents keep this clear of the furniture's rims, of the garden and of each other. */
-const CLEAR = 0.12,
-  APART = 0.3
-/** Inside the play area by this much at the near and far ends, and this share of its width. */
-const EDGE_D = 0.12,
-  EDGE_SIDE = 0.85
-const TRIES = 60
-/** Room for both puppies' messes and a couple being cleaned. */
-const SLOTS = 8
-
-export function messLocal(cam: FixedCamera, x: number, z: number): { x: number; z: number } {
-  const q = playLocal(cam, x, z)
-  return { x: clamp(q.side / q.half, -1, 1), z: clamp(q.d, PLAY.near, PLAY.far) }
-}
-
-export function messWorld(cam: FixedCamera, mess: Pick<Mess, 'x' | 'z'>, out: Vec3): Vec3 {
-  const [x, z] = playWorld(cam, mess.z, mess.x * playHalf(cam, mess.z))
-  return out.set(x, 0, z)
-}
-
-/**
- * Where an accident while away lands: a random spot of open floor in the play area, clear of the
- * beds, bowls and scale, of the garden and its puddle, and of the messes already there. One placer
- * for every puppy in the room keeps their messes apart too, and `around` are those any puppy
- * already left on the floor.
- */
-export function placeAccident(
-  cam: FixedCamera,
-  spots: Spots,
-  random: () => number = Math.random,
-  around: readonly Pick<Mess, 'x' | 'z'>[] = [],
-): PlaceAccident {
-  const tmp = new THREE.Vector3(),
-    other = new THREE.Vector3()
-  const placed = around.map(({ x, z }) => ({ x, z }))
-  return (kind, taken) => {
-    const r = MESS_R[kind]
-    for (let n = 0; n < TRIES; n++) {
-      const z = PLAY.near + EDGE_D + random() * (PLAY.far - PLAY.near - 2 * EDGE_D),
-        x = (random() * 2 - 1) * EDGE_SIDE
-      const p = messWorld(cam, { x, z }, tmp)
-      if (furnitureObstacles(spots).some((c) => Math.hypot(p.x - c.x, p.z - c.z) < c.r + CLEAR + r))
-        continue
-      if (inMud(spots, p.x, p.z) > 0 || inOval(spots.garden, p.x, p.z, CLEAR)) continue
-      const near = (m: { x: number; z: number }) => messWorld(cam, m, other).distanceTo(p) < APART
-      if (taken.some(near) || placed.some(near)) continue
-      placed.push({ x, z })
-      return { x, z }
-    }
-    return null
-  }
-}
+export { placeAccident } from './messes-logic'
 
 /** A flat, slightly lopsided puddle outline, the same for a given `seed`. */
 function puddleGeometry(seed: number): THREE.BufferGeometry {
@@ -103,6 +41,9 @@ function sparkleGeometry(): THREE.BufferGeometry {
   }
   return new THREE.ShapeGeometry(shape)
 }
+
+/** Room for both puppies' messes and a couple being cleaned. */
+const SLOTS = 8
 
 interface Slot {
   group: THREE.Group
@@ -270,14 +211,10 @@ export function createMessLayer(scene: THREE.Scene): MessLayer {
         if (!s.mess) continue
         s.age += dt
         const pee = s.mess.kind === 'pee'
-        let k = Math.min(1, s.age / (pee ? SPREAD_TIME : PLOP_TIME))
-        k = pee ? 1 - (1 - k) * (1 - k) : k * (2 - k)
-        let alpha = 1
+        let g = 0
         if (s.gone >= 0) {
           s.gone += dt
-          const g = Math.min(1, s.gone / CLEAN_TIME)
-          k *= 1 - g * g
-          alpha = 1 - g
+          g = cleanedBy(s.gone)
           const sp = s.sparkle
           sp.material.opacity = Math.sin(Math.PI * g)
           sp.scale.setScalar(0.4 + 0.9 * g)
@@ -289,7 +226,7 @@ export function createMessLayer(scene: THREE.Scene): MessLayer {
             continue
           }
         }
-        const size = Math.max(1e-3, pee ? 0.35 + 0.65 * k : k)
+        const { size, alpha } = messLook(pee, s.age, g)
         s.pee.scale.setScalar(size)
         s.poop.scale.setScalar(size)
         s.pee.material.opacity = PEE_OPACITY * alpha
@@ -302,9 +239,7 @@ export function createMessLayer(scene: THREE.Scene): MessLayer {
       for (const s of slots) {
         if (!s.mess || s.gone >= 0) continue
         tmp.copy(s.group.position).project(camera)
-        const px = ((tmp.x + 1) / 2) * w,
-          py = ((1 - tmp.y) / 2) * h
-        const d = Math.max(Math.abs(px - x), Math.abs(py - y))
+        const d = tapDistance(tmp, x, y, w, h)
         if (d > bestD) continue
         best = s.mess
         bestD = d
