@@ -30,6 +30,7 @@ export const bathStep = (phase: BathPhase): BathStep | null =>
   phase === 'off' ? null : phase === 'scrub' ? 'scrub' : 'rinsed'
 
 export const sameNeeds = (a: PuppyNeeds[], b: PuppyNeeds[]) =>
+  // Stryker disable next-line ConditionalExpression: the same array is only a shortcut past the element check
   a === b ||
   (a.length === b.length &&
     a.every((n, i) => (Object.keys(n) as (keyof PuppyNeeds)[]).every((k) => n[k] === b[i]![k])))
@@ -54,8 +55,7 @@ export const fetchBusy = (task: FetchTask) => task !== 'free' && task !== 'wait'
 export const trickDoubt = (known: number) => TRICK_DOUBT * (1 - known)
 
 /** A treat at `now` teaches the trick done at `lastAt`, if that was recent. */
-export const treatTeaches = (lastAt: number | undefined, now: number) =>
-  lastAt !== undefined && now - lastAt <= TREAT_AFTER
+export const treatTeaches = (lastAt: number, now: number) => now - lastAt <= TREAT_AFTER
 
 export const treatHappiness = (happy: number) => Math.min(1, happy + TREAT_JOY)
 
