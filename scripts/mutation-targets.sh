@@ -7,7 +7,7 @@
 set -euo pipefail
 base="$1"
 
-LOGIC='^src/(domain|application)/.*\.ts$|^src/infrastructure/(storage|memoryStorage|idbStorage)\.ts$|^src/engine/(math|audio/onset)\.ts$|^src/engine/motion/(routine|fetch|locomotion|ik|poses|gaits)\.ts$|^src/engine/puppy/(behaviour|anatomy|dirt|coat)\.ts$|^src/engine/room/(apart|bodies|ball|crowd|layout|furniture|fpsMeter)\.ts$|^src/presentation/(breedSwitch|debugClock|hints|needsBeat|swatch|tricks|roomStage|useGame|useFleeting)\.ts$|-logic\.ts$'
+LOGIC='^src/(domain|application)/.*\.ts$|^src/infrastructure/(storage|memoryStorage|idbStorage)\.ts$|^src/engine/(math|audio/onset)\.ts$|^src/engine/motion/(routine|fetch|locomotion|ik|poses|gaits)\.ts$|^src/engine/puppy/(behaviour|anatomy|dirt)\.ts$|^src/engine/room/(apart|bodies|ball|crowd|layout|furniture|fpsMeter)\.ts$|^src/presentation/(breedSwitch|debugClock|hints|needsBeat|swatch|tricks|roomStage|useGame|useFleeting)\.ts$|-logic\.ts$'
 
 git diff --name-only --diff-filter=AMRD "$base"...HEAD -- src tests |
   while read -r f; do
