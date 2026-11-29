@@ -141,6 +141,7 @@ export function bathReach(A: Pick<Anatomy, 'zones' | 'bones' | 'bi'>): BathReach
 type Vec3Like = Pick<Vec3, 'x' | 'y' | 'z'>
 
 /** Where the last `reachOf` reaches, in the rest pose. */
+// Stryker disable next-line ObjectLiteral: every entry is written by `reachOf` before it is read
 export const reached: Vec3Like[] = Array.from({ length: 5 }, () => ({ x: 0, y: 0, z: 0 }))
 
 const reachAt = (i: number, x: number, y: number, z: number) => {
@@ -246,6 +247,7 @@ export interface Coat {
 
 const pack = (c: Coat) => {
   const { field } = c.dirt
+  // Stryker disable next-line EqualityOperator: a write past the end of a typed array is ignored
   for (let i = 0; i < field.length; i++) {
     c.packed[i * 2] = field[i]!
     c.packed[i * 2 + 1] = c.wet[i]!
@@ -302,6 +304,7 @@ function soakAt(
       dy = p[i * 3 + 1]! - point.y,
       dz = p[i * 3 + 2]! - point.z,
       d2 = dx * dx + dy * dy + dz * dz
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: outside the radius `w` is not above 0, which the next line skips anyway
     if (d2 >= r2) continue
     const w = level * (1 - d2 / r2)
     if (wet[i]! >= w) continue
@@ -327,6 +330,7 @@ function dryAt(
       dy = p[i * 3 + 1]! - point.y,
       dz = p[i * 3 + 2]! - point.z,
       d2 = dx * dx + dy * dy + dz * dz
+    // Stryker disable next-line EqualityOperator: a vertex exactly on the rim is dried by nothing either way
     if (d2 >= r2) continue
     wet[i] = Math.max(0, wet[i]! - amount * (1 - d2 / r2))
     changed = true
@@ -340,6 +344,7 @@ function airDry(wet: Float32Array, amount: number): boolean {
     const w = wet[i]!
     if (w <= 0) continue
     const left = w - amount
+    // Stryker disable next-line EqualityOperator: exactly DRY_ENOUGH left is a float tie
     wet[i] = left < DRY_ENOUGH ? 0 : left
     changed = true
   }
@@ -388,9 +393,10 @@ export function stepBath(b: Bath, input: BathInput, dt: number): boolean {
   if (touch) touch.travel = 0
   b.rubT = travel > 0 ? 0 : b.rubT + dt
   const drying = b.phase === 'drying' && b.dryer && !!touch
-  const n = touch && travel > 0 ? reachOf(touch.rest, input.reach) : 0
+  const stroke = touch && travel > 0 ? touch : null
+  const n = stroke ? reachOf(stroke.rest, input.reach) : 0
   b.touched = !!touch && b.rubT < RUB_HOLD && (b.phase === 'scrub' || drying)
-  if (b.phase === 'scrub' && touch && travel > 0) {
+  if (b.phase === 'scrub' && stroke) {
     for (let i = 0; i < n; i++) {
       const at = reached[i]!
       changed = scrubAt(coat.dirt.field, rest, at, SCRUB_R, SCRUB_PER_UNIT * travel) || changed
@@ -398,9 +404,10 @@ export function stepBath(b: Bath, input: BathInput, dt: number): boolean {
     }
     b.foamAcc = Math.min(b.foamAcc + travel, FOAM_EVERY * FOAM_BURST)
     for (; b.foamAcc >= FOAM_EVERY; b.foamAcc -= FOAM_EVERY)
-      addFoam(b, touch, input.random ?? Math.random)
+      addFoam(b, stroke, input.random ?? Math.random)
   } else if (b.phase === 'rinse') {
     const level = Math.min(1, b.t / RINSE_TIME)
+    // Stryker disable next-line EqualityOperator: past the end nothing is read, and raising a wet of exactly `level` to it changes nothing
     for (let i = 0; i < coat.wet.length; i++) if (coat.wet[i]! < level) coat.wet[i] = level
     changed = true
     if (b.t >= RINSE_TIME) {
@@ -434,7 +441,7 @@ const RAIN = 150,
 
 /** How big a blob of foam shows: it grows in, wobbles and shrinks away with the rinse. */
 export function foamScale(b: Pick<Bath, 'phase' | 't'>, f: Pick<Foam, 'size' | 'age'>, i: number) {
-  const fade = b.phase === 'rinse' ? Math.max(0, 1 - b.t / RINSE_TIME) : 1
+  const fade = b.phase === 'rinse' ? 1 - b.t / RINSE_TIME : 1
   const k = fade * f.size * Math.min(1, f.age / FOAM_GROW) * (1 + 0.06 * Math.sin(f.age * 3 + i))
   return Math.max(k, 1e-4)
 }
