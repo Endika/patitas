@@ -770,6 +770,11 @@ describe('walkRound', () => {
     expect(walkingRound({ ...spots, scaleAway: true }, to(spots))).toBe(spots.walkBare![k])
   })
 
+  it('walks round every piece on the way anywhere else', () => {
+    const spots = spotsFor(1, 2)
+    expect(spots.walk!.at(-1)!.flat()).toHaveLength(furnitureObstacles(spots).length)
+  })
+
   describe('worked out afresh', () => {
     const centres = (groups: readonly (readonly { x: number; z: number }[])[]) =>
       groups
