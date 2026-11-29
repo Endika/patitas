@@ -68,10 +68,12 @@ export function stepBall(ball: BallState, cam: FixedCamera, dt: number): void {
   const q = playLocal(cam, p.x + v.x * dt, p.z + v.z * dt),
     vd = v.x * q.fx + v.z * q.fz,
     vs = v.x * -q.fz + v.z * q.fx
+  // Stryker disable next-line EqualityOperator: a ball sliding along the wall (vd = 0) is turned by nothing
   if ((q.d > PLAY.far && vd > 0) || (q.d < PLAY.near && vd < 0)) {
     v.x -= 1.6 * vd * q.fx
     v.z -= 1.6 * vd * q.fz
   }
+  // Stryker disable next-line EqualityOperator,ArithmeticOperator: a zero vs turns nothing, and the side is never 0 past the wall, so a quotient has the sign of the product
   if (Math.abs(q.side) > q.half && vs * q.side > 0) {
     v.x -= 1.6 * vs * -q.fz
     v.z -= 1.6 * vs * q.fx
@@ -90,6 +92,7 @@ export function stepBall(ball: BallState, cam: FixedCamera, dt: number): void {
   const toy = TOYS[ball.toy]
   if (p.y < BALL_R) {
     p.y = BALL_R
+    // Stryker disable next-line EqualityOperator: a ball with no vertical speed bounces back with none
     if (v.y < 0) v.y = -v.y * toy.bounce
     if (v.y < 0.25) v.y = 0
     const f = Math.exp(-toy.friction * dt)
@@ -126,6 +129,7 @@ export function bounceOff(ball: BallState, bodies: readonly Body[], skip: number
       depth = TOUCH
     for (let i = 0; i < bodies.length; i++) {
       if (i === skip) continue
+      // Stryker disable next-line EqualityOperator: a fourth index repeats the rump, which is no deeper than it was
       for (let k = 0; k < SPHERES; k++) {
         const s = sphereAt(bodies[i]!, k),
           d = s.r + BALL_R - Math.hypot(p.x - s.x, p.y - s.y, p.z - s.z)
@@ -143,6 +147,7 @@ export function bounceOff(ball: BallState, bodies: readonly Body[], skip: number
       dz = p.z - deepest.z,
       l = Math.hypot(dx, dy, dz),
       into = (v.x * dx + v.y * dy + v.z * dz) / l
+    // Stryker disable next-line EqualityOperator: with no speed into the sphere, the bounce takes nothing off
     if (into < 0) {
       const k = ((1 + BODY_BOUNCE) * into) / l
       v.x -= k * dx
@@ -187,11 +192,14 @@ export function rollOut(
     flat = Infinity
   for (let i = 0; i < bodies.length; i++) {
     if (i === skip) continue
+    // Stryker disable next-line EqualityOperator: a fourth index repeats the rump, which is no nearer than it was
     for (let k = 0; k < SPHERES; k++) {
       const s = sphereAt(bodies[i]!, k),
         h = Math.hypot(p.x - s.x, p.z - s.z),
         gap = Math.hypot(h, p.y - s.y) - s.r - BALL_R,
+        // Stryker disable next-line EqualityOperator: level with the middle, the ball is in the sphere already (gap < 0)
         under = h < s.r + BALL_R && p.y < s.y && s.y - s.r < LOW
+      // Stryker disable next-line EqualityOperator: gap is a multiple of 2^-56 here and 0.02 is not, so it never equals HEM
       if ((gap < HEM || under) && h < flat) {
         flat = h
         hem = bodies[i]!
@@ -220,10 +228,12 @@ export function rollOut(
   // Away from the puppy, else slanting towards the middle, else straight there
   let ux = cx,
     uz = cz
+  // Stryker disable next-line EqualityOperator: a third try repeats the second
   for (let k = 0; k < 2; k++) {
     const tx = k === 0 ? ax : ax + cx,
       tz = k === 0 ? az : az + cz,
       l = Math.hypot(tx, tz)
+    // Stryker disable next-line EqualityOperator: a sum of exactly 1e-6 is as much noise as a smaller one
     if (l < 1e-6) continue
     const q = playLocal(cam, p.x + (tx / l) * ROLL_LOOK, p.z + (tz / l) * ROLL_LOOK)
     if (q.d <= PLAY.far && q.d >= PLAY.near && Math.abs(q.side) <= q.half) {
@@ -232,6 +242,7 @@ export function rollOut(
       break
     }
   }
+  // Stryker disable next-line ArithmeticOperator: ROLL_OUT is 1 m/s, so multiplying or dividing by it gives the same speed
   v.set(ux * ROLL_OUT, 0, uz * ROLL_OUT)
   return true
 }
@@ -250,6 +261,7 @@ function pushOut(p: Vec3, s: Sphere) {
   }
   const k = reach / (l < 1e-9 ? 1 : l)
   p.set(s.x + dx * k, s.y + dy * k, s.z + dz * k)
+  // Stryker disable next-line EqualityOperator: on the floor to the dot, the sideways push below lands on the same spot
   if (p.y >= BALL_R) return
   // Pushed down into the floor: out sideways instead, along the floor
   p.y = BALL_R
@@ -258,6 +270,7 @@ function pushOut(p: Vec3, s: Sphere) {
     hx = p.x - s.x,
     hz = p.z - s.z,
     h = Math.hypot(hx, hz)
+  // Stryker disable next-line EqualityOperator: the offset is rebuilt from the point just set and never lands on exactly 1e-9
   if (h > 1e-9) p.set(s.x + (hx / h) * side, BALL_R, s.z + (hz / h) * side)
   else p.set(s.x + side, BALL_R, s.z)
 }
