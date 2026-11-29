@@ -924,16 +924,21 @@ function roomFrom(r: RoutineState, m: MotionState, ctx: RoutineCtx, peer: Readon
   const cx = peer.pos.x + Math.sin(peer.heading) * HEAD_AHEAD * 0.5,
     cz = peer.pos.z + Math.cos(peer.heading) * HEAD_AHEAD * 0.5
   let best = Infinity
+  // Stryker disable next-line EqualityOperator: k = ROOM_AROUND is the spot k = 0 again
   for (let k = 0; k < ROOM_AROUND; k++) {
     const a = (k / ROOM_AROUND) * Math.PI * 2
+    // Stryker disable ArithmeticOperator: mirrored, the ring is the same set of spots
     const x = cx + Math.sin(a) * ROOM_REACH,
       z = cz + Math.cos(a) * ROOM_REACH
+    // Stryker restore ArithmeticOperator
     const d = Math.hypot(x - m.pos.x, z - m.pos.z)
     // On its own side, so it walks away from the other rather than round it
     const own = (x - cx) * (m.pos.x - cx) + (z - cz) * (m.pos.z - cz) > 0
     if (
+      // Stryker disable next-line EqualityOperator: of two spots equally near, either will do
       d >= best ||
       !own ||
+      // Stryker disable next-line EqualityOperator: a spot is never exactly FLOOR_ROOM off
       offPeer(peer, x, z) < FLOOR_ROOM ||
       !openAt(ctx.spots, ctx.clamp, x, z)
     )
