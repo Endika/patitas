@@ -84,6 +84,7 @@ export function anatomy(breed: Breed): Anatomy {
   }
   const opts = (o: PrimOpts) => {
     const b = bi[o.b]
+    // Stryker disable next-line CallExpression,ConditionalExpression: only this file names bones, all declared above; the guard catches a typo while editing
     if (b === undefined) throw new Error(`unknown bone "${o.b}"`)
     return { b, k: o.k ?? 0.04, tag: o.tag, sub: !!o.sub }
   }
