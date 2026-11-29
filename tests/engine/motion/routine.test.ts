@@ -3988,6 +3988,15 @@ describe('choosing what to do', () => {
     it('poops oftener in the half hour after a meal', () => {
       expect(goes((p) => (p.r.fedAgo = 1799.5), 0.5, 0.5)[1]).toBe('poop')
       expect(goes((p) => (p.r.fedAgo = 1800), 0.5, 0.5)[1]).toBe('pee')
+      const exactlyHalfAnHour = choose(
+        (q) => {
+          q.care = { ...q.care, bladder: 1 }
+          q.r.fedAgo = 1800
+        },
+        { random: sequence(0.5, 0.5) },
+        { dt: 0 },
+      )
+      expect(exactlyHalfAnHour.r.kind).toBe('pee')
     })
   })
 })
