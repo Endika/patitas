@@ -1,30 +1,38 @@
 # Patitas
 
-Patitas es un juego para el móvil, instalable como PWA, en el que adoptas cachorros, juegas con ellos y los cuidas. Está hecho con React, Vite, TypeScript y three.js.
+A puppy game for your phone. Adopt up to two puppies, pet them, throw the ball and teach them tricks. The 3D puppies are made entirely from code with three.js. It installs as a PWA, works offline and everything stays on your device.
 
-## Desarrollo
+**Play it:** https://endika.github.io/patitas/
+
+## Develop
 
 ```sh
-npm install
-npm run dev          # servidor de desarrollo
-npm run format:check # comprobar el formato
-npm run lint         # eslint, sin avisos permitidos
-npm run type:check   # tipos de la app y de los tests
+npm ci
+npm run dev          # dev server
+npm run format:check # check formatting
+npm run lint         # eslint, no warnings allowed
+npm run type:check   # types of the app and the tests
 npm run test:run     # tests
-npm run build        # compilación de producción
-npm run icons        # regenerar los iconos PNG desde public/favicon.svg
+npm run build        # production build
+npm run icons        # regenerate the PNG icons from public/favicon.svg
 ```
 
-## Rendimiento
+## Performance
 
-Objetivo: 50 fps o más con 2 cachorros en un móvil.
+Target: 50 fps or more with 2 puppies on a phone.
 
-Para medir, abre la app con `?fps` en la URL (por ejemplo `https://endika.github.io/patitas/?fps`): la sala muestra los fps en una esquina, actualizados dos veces por segundo.
+To measure, open the app with `?fps` in the URL (for example `https://endika.github.io/patitas/?fps`): the room shows the fps in a corner, updated twice a second.
 
-Calidad según el dispositivo (`pickQuality`):
+Quality per device (`pickQuality`):
 
-| Dispositivo         | Pelos (`shells`) | `dpr` máx. | Sombra |
-| ------------------- | ---------------- | ---------- | ------ |
-| Ordenador           | 24               | 2          | 2048   |
-| Táctil, 1 cachorro  | 16               | 1,6        | 2048   |
-| Táctil, 2 cachorros | 12               | 1,5        | 1024   |
+| Device           | Fur (`shells`) | Max `dpr` | Shadow |
+| ---------------- | -------------- | --------- | ------ |
+| Desktop          | 24             | 2         | 2048   |
+| Touch, 1 puppy   | 16             | 1.6       | 2048   |
+| Touch, 2 puppies | 12             | 1.5       | 1024   |
+
+`?dpr=`, `?shells=` and `?shadows=0` in the URL override these values, to find out on a real device which part the GPU can't keep up with.
+
+## License
+
+[MIT](LICENSE)
