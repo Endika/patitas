@@ -6,7 +6,8 @@ import { anatomy } from '@/engine/puppy/anatomy'
 import { bodyShape, createBody } from '@/engine/room/bodies'
 import { createBath } from '@/engine/room/bath'
 import { beginBath } from '@/engine/room/bath-logic'
-import { beginBrush, createBrush } from '@/engine/room/brush'
+import { createBrush } from '@/engine/room/brush'
+import { beginBrush } from '@/engine/room/brush-logic'
 import {
   createSelectRing,
   ringRadius,

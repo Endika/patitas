@@ -20,16 +20,8 @@ import {
   type Coat,
   type CoatTouch,
 } from '@/engine/room/bath-logic'
-import {
-  beginBrush,
-  createBrush,
-  createBrushLayer,
-  endBrush,
-  grainOf,
-  HEART_MAX,
-  stepBrush,
-  type Brush,
-} from '@/engine/room/brush'
+import { createBrush, createBrushLayer, grainOf, HEART_MAX } from '@/engine/room/brush'
+import { beginBrush, endBrush, stepBrush, type Brush } from '@/engine/room/brush-logic'
 
 const DT = 1 / 60
 
