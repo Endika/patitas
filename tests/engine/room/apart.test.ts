@@ -310,6 +310,111 @@ describe('keepApart on a pair', () => {
   })
 })
 
+describe('keepApart on a puppy that cannot be moved', () => {
+  const sleeper = () => {
+    const m = at(0, 0)
+    setPose(m, 'sleep')
+    return m
+  }
+  const heading = (m: MotionState, x: number, z: number, h: number) => {
+    m.pos.set(x, 0, z)
+    m.heading = h
+    return m
+  }
+
+  it.each([
+    ['straight at it', 0],
+    ['a little to the left', 0.3],
+    ['a little to the right', -0.3],
+    ['well to the left', 1.3],
+    ['well to the right', -1.3],
+    ['away from it', Math.PI],
+  ])('has a walker stop short of a sleeper only when it walks %s', (_, off) => {
+    const walker = at(0.2, 0.1, -Math.PI / 2),
+      toward = Math.atan2(-0.1, -0.2) + off
+    walker.goal = new THREE.Vector3(0.2 + 3 * Math.cos(toward), 0, 0.1 + 3 * Math.sin(toward))
+    once([walker, sleeper()])
+    expect(walker.goal === null).toBe(Math.abs(off) < 0.5)
+  })
+
+  it.each([
+    ['straight at the other', [3, 0], true],
+    ['away from it', [-3, 0], false],
+    ['across', [0, -3], false],
+  ] as const)(
+    'has one pinned and walking stop when it walks %s and cannot part them',
+    (_, [gx, gz], stops) => {
+      const held = at(0, 0),
+        other = at(0.1, 0)
+      held.goal = new THREE.Vector3(gx, 0, gz)
+      once([held, other], { pinned: [true, false] })
+      expect(held.goal === null).toBe(stops)
+    },
+  )
+
+  it('leaves the goal of a walker that only comes near a sleeper', () => {
+    const walker = at(0.7, 0),
+      heldWalker = at(0.7, 0)
+    walker.goal = new THREE.Vector3(-3, 0, 0)
+    heldWalker.goal = new THREE.Vector3(-3, 0, 0)
+    once([walker, sleeper()])
+    once([sleeper(), heldWalker], { pinned: [false, true] })
+    expect(walker.goal).not.toBeNull()
+    expect(heldWalker.goal).not.toBeNull()
+  })
+
+  it('has one pinned and walking go on when the other is parted from it in a step', () => {
+    const held = at(0, 0),
+      other = at(0.4, 0)
+    held.goal = new THREE.Vector3(3, 0, 0)
+    once([held, other], { pinned: [true, false] })
+    expect(held.goal).not.toBeNull()
+    expect(other.pos.x).toBeCloseTo(0.444, 3)
+  })
+
+  it.each([
+    ['first', 0],
+    ['second', 1],
+  ])('takes back the turn a puppy made into a sleeper this frame, the %s of the pair', (_, at0) => {
+    const turner = heading(at(0, 0), 0.3, 0, -Math.PI / 2)
+    turner.yawRate = 3
+    once(at0 === 0 ? [turner, sleeper()] : [sleeper(), turner], { dt: 0.1 })
+    expect(turner.heading).toBeCloseTo(-Math.PI / 2 - 0.3, 9)
+    expect(turner.yawRate).toBe(0)
+  })
+
+  it("leaves a turn that leads away from the sleeper, one made while no time passed, and the sleeper's own", () => {
+    const away = heading(at(0, 0), 0.3, 0, -Math.PI / 2),
+      still = heading(at(0, 0), 0.3, 0, -Math.PI / 2),
+      asleep = sleeper()
+    away.yawRate = -3
+    still.yawRate = 3
+    asleep.yawRate = 3
+    once([away, asleep], { dt: 0.1 })
+    once([still, sleeper()])
+    expect(away.heading).toBeCloseTo(-Math.PI / 2, 9)
+    expect(away.yawRate).toBe(-3)
+    expect(still.heading).toBeCloseTo(-Math.PI / 2, 9)
+    expect(still.yawRate).toBe(3)
+    expect(asleep.yawRate).toBe(3)
+    expect(asleep.heading).toBe(0)
+  })
+})
+
+describe('keepApart at the edge', () => {
+  it('goes round again when the edge turns a push, until the step is spent', () => {
+    // Pushed along the line between them, one is stopped by the edge, so the next round
+    // starts from where they ended and tries the ways round again; the third round settles it
+    const a = at(0.173, 0.2065, 5.885),
+      b = at(-0.136, 0.0016, 2.4216)
+    once([a, b], { clamp: (p) => void (p.x = Math.min(Math.max(p.x, 0), 0.474)) })
+    expect(a.pos.x).toBeCloseTo(0.2186, 3)
+    expect(a.pos.z).toBeCloseTo(0.2269, 3)
+    expect(b.pos.x).toBeCloseTo(-0.086, 3)
+    expect(b.pos.z).toBeCloseTo(0.0012, 3)
+  })
+})
+
 describe('keepApart on a pair of walkers', () => {
   const walking = (m: MotionState, gx: number, gz: number) => {
     m.goal = new THREE.Vector3(gx, 0, gz)
@@ -324,6 +429,26 @@ describe('keepApart on a pair of walkers', () => {
     expect(b.pos.x).toBeGreaterThan(0.01)
     expect(a.goal).not.toBeNull()
     expect(b.goal).not.toBeNull()
+  })
+
+  it('has two walking apart from each other keep to their right too', () => {
+    const a = walking(at(0, 0, -Math.PI / 2), -3, 0),
+      b = walking(at(0.4, 0, Math.PI / 2), 3, 0)
+    once([a, b])
+    expect(a.pos.z).toBeLessThan(-0.001)
+    expect(b.pos.z).toBeGreaterThan(0.001)
+  })
+
+  it('has two walking across each other stop, as far as each walks into the other', () => {
+    const a = walking(at(0, 0, 0), 0, 3),
+      b = walking(at(0.3, 0.3, -Math.PI / 2), -3, 0.3),
+      c = walking(at(0, 0, 0), 0, -3),
+      d = walking(at(0.3, 0.3, -Math.PI / 2), -3, 0.3)
+    once([a, b])
+    once([c, d])
+    expect([a.goal, b.goal]).toEqual([null, null])
+    expect(c.goal).not.toBeNull()
+    expect(d.goal).toBeNull()
   })
 
   it('has two walking the same way part straight apart', () => {
@@ -439,6 +564,14 @@ describe('keepApart on a walker and a puppy standing about', () => {
       from = idle.pos.clone()
     once([w, idle])
     expect(idle.pos.equals(from)).toBe(true)
+    expect(w.goal).not.toBeNull()
+  })
+
+  it('nudges the same whichever of the pair is the walker', () => {
+    const w = walker(),
+      idle = idleAt(0.1, 0.7)
+    once([idle, w])
+    expect(movedFrom(idle, 0.1, 0.7).x / movedFrom(idle, 0.1, 0.7).z).toBeCloseTo(1.618, 2)
     expect(w.goal).not.toBeNull()
   })
 
