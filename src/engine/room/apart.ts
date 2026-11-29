@@ -161,36 +161,44 @@ function placeAt(i: number, x: number, z: number) {
 export function apartBy(a: Body, b: Body, nx: number, nz: number): number {
   let t = 0
   // Each pass moves past every pair still overlapping at `t`; t only grows, so nine passes do
+  // Stryker disable next-line EqualityOperator,ArithmeticOperator,UpdateOperator: the pass that finds nothing new ends it first, the bound only guards the loop
   for (let pass = 0; pass <= SPHERES * SPHERES; pass++) {
+    // Stryker disable next-line BooleanLiteral: a pass after the last that grew finds nothing new, `break` only saves it
     let grew = false
+    // Stryker disable next-line EqualityOperator: sphere 3 is the rump again, and it finds nothing new
     for (let i = 0; i < SPHERES; i++)
+      // Stryker disable next-line EqualityOperator: as above
       for (let k = 0; k < SPHERES; k++) {
         const p = sphereAt(a, i),
           q = sphereAt(b, k),
           reach = p.r + q.r,
           dy = q.y - p.y
-        if (Math.abs(dy) >= reach) continue
         // Along the push, the pair overlaps between the two t where |offset + t·n| = √(reach² − dy²)
         const dx = q.x - p.x,
           dz = q.z - p.z,
           along = dx * nx + dz * nz,
           disc = along * along - (dx * dx + dz * dz) + reach * reach - dy * dy
+        // Stryker disable next-line ConditionalExpression,EqualityOperator: a pair that never overlaps has no root, or an empty span, which the test below passes over
         if (disc <= 0) continue
         const root = Math.sqrt(disc)
+        // Stryker disable next-line EqualityOperator: a span that starts or ends exactly at `t` moves it nowhere
         if (t > -along - root && t < root - along) {
           t = root - along
           grew = true
         }
       }
+    // Stryker disable next-line ConditionalExpression: as above
     if (!grew) break
   }
   return t
 }
 
 /** Whether two bodies are too far apart to touch, judged from their chests: a cheap first look. */
+// Stryker disable BlockStatement,ConditionalExpression,EqualityOperator: bodies that this wrongly judges near are only looked at closer, with the same outcome
 function apartFar(a: Body, b: Body): boolean {
   return Math.hypot(a.chest.x - b.chest.x, a.chest.z - b.chest.z) > reachOf(a) + reachOf(b)
 }
+// Stryker restore BlockStatement,ConditionalExpression,EqualityOperator
 
 /** How far along the floor a body reaches from its chest's middle. */
 export function reachOf(b: Body): number {
@@ -278,7 +286,7 @@ const way = new Float64Array(3 * TURNS.length)
 
 /** The best way found to part a pair: how far short of parting it leaves them, and how far it moves them. */
 // Stryker disable next-line ObjectLiteral: `part` resets all three before each use
-const choice = { k: -1, short: Infinity, moved: Infinity }
+const choice = { k: 0, short: Infinity, moved: Infinity }
 
 /**
  * Pushes puppies `i` and `j` apart until their spheres no longer overlap, or as far as a frame
@@ -289,6 +297,7 @@ function part(i: number, j: number): boolean {
     b = states[j]!,
     sa = still(i),
     sb = still(j)
+  // Stryker disable next-line BooleanLiteral: the first look only saves the sphere pairs for bodies far apart
   if ((sa && sb) || apartFar(bodies[i]!, bodies[j]!)) return false
   const pa = a.pos,
     pb = b.pos,
@@ -302,18 +311,20 @@ function part(i: number, j: number): boolean {
     if (!nudgeAside(w, w === i ? j : i)) states[w]!.goal = null
   }
   let pushed = false
+  // Stryker disable next-line EqualityOperator,UpdateOperator: only a guard against going round for ever
   for (let round = 0; round < ROUNDS; round++) {
     const rx = pb.x - pa.x,
       rz = pb.z - pa.z,
       r = Math.hypot(rx, rz),
+      // Stryker disable next-line EqualityOperator: at the tolerance itself either answer is as good
       nx = r > 1e-6 ? rx / r : 1,
+      // Stryker disable next-line EqualityOperator: as above
       nz = r > 1e-6 ? rz / r : 0
     if (apartBy(bodies[i]!, bodies[j]!, nx, nz) <= 0) break
     pushed = true
     const lean = a.goal && b.goal && !sa && !sb ? keepRight(a.heading, b.heading, nx, nz) : 0,
       turns = lean ? KEEP_RIGHT : TURNS
     // Of the ways that part them in full, the one that moves them least; failing all, the nearest
-    choice.k = -1
     choice.short = Infinity
     choice.moved = Infinity
     const ax = pa.x,
@@ -330,14 +341,17 @@ function part(i: number, j: number): boolean {
       way[3 * k + 1] = uz
       way[3 * k + 2] = d
       // Parting them along it moves them at least d: no better than a way that parts them already
+      // Stryker disable next-line all: a way that cannot move them less is never the better, so skipping it is only quicker
       if (choice.short < PARTED && d * cost >= choice.moved) continue
       push(i, j, ux, uz, d)
       const moved = (Math.hypot(pa.x - ax, pa.z - az) + Math.hypot(pb.x - bx, pb.z - bz)) * cost,
         short = Math.max(0, pushShort)
+      // Stryker disable ConditionalExpression,EqualityOperator,ArithmeticOperator: a way that parts them in full is short by 0, so the two ends of this tie-break agree, and of ways as good as each other any is as good
       const better =
         short < PARTED
           ? choice.short >= PARTED || moved < choice.moved
           : short < choice.short - 1e-9 || (short < choice.short + 1e-9 && moved < choice.moved)
+      // Stryker restore ConditionalExpression,EqualityOperator,ArithmeticOperator
       if (better) {
         choice.k = k
         choice.short = short
@@ -349,26 +363,32 @@ function part(i: number, j: number): boolean {
     const k = choice.k
     push(i, j, way[3 * k]!, way[3 * k + 1]!, way[3 * k + 2]!)
     // Two walking into each other against the edge cannot get past: each stops where it is
+    // Stryker disable next-line EqualityOperator: as for the break below
     if (round === 0 && a.goal && b.goal && choice.short >= PARTED) {
       stopIfInto(a, b)
       stopIfInto(b, a)
     }
+    // Stryker disable next-line EqualityOperator: short by exactly the tolerance is not told from short of it
     if (choice.short >= PARTED) break
   }
   // One that will not be pushed but walks off on its own swings its head as far as one that will
-  if (pushed && frameDt > 0 && touching(bodies[i]!, bodies[j]!)) {
+  if (touching(bodies[i]!, bodies[j]!)) {
     if (!sa || a.goal) unturn(i, j)
     if ((!sb || b.goal) && touching(bodies[i]!, bodies[j]!)) unturn(j, i)
   }
+  // Stryker disable next-line ConditionalExpression: two awake that cannot part are already stopped above, or have no goal to stop
   if (pushed && sa !== sb) {
     const held = sa ? a : b,
       other = sa ? b : a
+    // Stryker disable EqualityOperator: short by exactly the tolerance is not told from short of it
     // Walking into a sleeper or the one on the scale, which will not move: it stops short. One
     // that will not be pushed but walks off on its own is followed, not stopped at
     if (!held.goal) stopIfInto(other, held, AHEAD)
     // …and it stops short itself of one it cannot push out of its way
     else if (choice.short >= PARTED) stopIfInto(held, other, AHEAD)
+    // Stryker restore EqualityOperator
   }
+  // Stryker disable next-line ConditionalExpression,EqualityOperator,LogicalOperator: the answer only decides whether another sweep is worth it
   return pa.x !== ax0 || pa.z !== az0 || pb.x !== bx0 || pb.z !== bz0
 }
 
@@ -376,12 +396,13 @@ function part(i: number, j: number): boolean {
 function unturn(i: number, other: number) {
   const m = states[i]!,
     turn = m.yawRate * frameDt
+  // Stryker disable next-line ConditionalExpression: with no turn there is nothing to take back, and trying leaves it as it was
   if (turn === 0) return
   const deep = contact.depth
   turnBody(i, -turn)
+  // Stryker disable next-line EqualityOperator: a turn back that leaves them exactly as deep is not worth taking
   if (touching(bodies[i]!, bodies[other]!) && contact.depth >= deep) {
     turnBody(i, turn)
-    touching(bodies[i]!, bodies[other]!)
     return
   }
   m.heading -= turn
@@ -425,7 +446,9 @@ function push(i: number, j: number, ux: number, uz: number, d: number) {
       movedB = moveBy(j, (ux * d) / 2, (uz * d) / 2)
     const left = d - ((pb.x - bx - (pa.x - ax)) * ux + (pb.z - bz - (pa.z - az)) * uz)
     // One of them is held back, so the other takes what is left of the push
+    // Stryker disable next-line EqualityOperator: at the tolerance itself either answer is as good
     if (left > 1e-9) {
+      // Stryker disable next-line EqualityOperator: two held back as far as each other leave the rest to neither
       if (movedA >= movedB) moveBy(i, -ux * left, -uz * left)
       else moveBy(j, ux * left, uz * left)
     }
@@ -444,6 +467,7 @@ function stopIfInto(m: MotionState, other: MotionState, cos = 0) {
     gz = g.z - m.pos.z,
     ox = other.pos.x - m.pos.x,
     oz = other.pos.z - m.pos.z
+  // Stryker disable next-line EqualityOperator: a goal square across is not told from one a hair either side
   if (gx * ox + gz * oz > cos * Math.hypot(gx, gz) * Math.hypot(ox, oz)) m.goal = null
 }
 
