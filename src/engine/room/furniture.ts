@@ -9,8 +9,8 @@ import {
   pottyPlace,
   rugPlace,
   START_WANT,
-  wantedStarts,
   type Oval,
+  type Place,
 } from './layout'
 
 /** An oval footprint on the floor, turned to face the camera. */
@@ -93,18 +93,14 @@ export function startPlacesOf(
         puppies,
       )
     : null
-  const places = found
-    ? found.map((p) => {
-        const [x, z] = playWorld(cam, p.d, p.side)
-        return { x, z, heading: p.heading }
-      })
-    : wantedStarts(puppies).map((p, i) => {
-        const [x, z] = playWorld(cam, p.d, p.side)
-        const want = START_WANT[puppies - 1]![i]
-        const heading = want && 'heading' in want ? want.heading : undefined
-        return heading == null ? { x, z } : { x, z, heading }
-      })
+  const places = (found ?? START_WANT[puppies - 1]!).map((p) => worldStart(cam, p))
   return { places, fallback: !!spots && !found }
+}
+
+/** A start in the world from its depth and side, with a heading where it has one. */
+const worldStart = (cam: FixedCamera, p: Place & { heading?: number }): StartPlace => {
+  const [x, z] = playWorld(cam, p.d, p.side)
+  return p.heading === undefined ? { x, z } : { x, z, heading: p.heading }
 }
 
 export { BEDS, BOWL, BOWL_STEP, SCALE, SLOT_APART } from './layout'
@@ -131,10 +127,7 @@ export function computeSpots(cam: FixedCamera, puppies: 1 | 2): Spots {
     garden: placed(pottyPlace(plan, mud, cam)),
     rug: rugAt ? placed(rugAt) : null,
     fallback: plan.fallback,
-    starts: plan.starts.map((p) => {
-      const [x, z] = playWorld(cam, p.d, p.side)
-      return 'heading' in p ? { x, z, heading: p.heading as number } : { x, z }
-    }),
+    starts: plan.starts.map((p) => worldStart(cam, p)),
   }
   spots.walk = walkLists(spots)
   spots.walkBare = walkLists(spots, [pieces(spots).indexOf(spots.scale)])
@@ -207,6 +200,7 @@ const clearOf = ({ center, radius, depth }: Spot, x: number, z: number) =>
 export function nearMud(spots: Spots, x: number, z: number, margin: number): boolean {
   if (inMud(spots, x, z) > 0) return true
   for (const [dx, dz] of AROUND)
+    // Stryker disable next-line ArithmeticOperator: the eight directions mirror into themselves, so looking backwards finds the same ring
     if (inMud(spots, x + dx! * margin, z + dz! * margin) > 0) return true
   return false
 }
