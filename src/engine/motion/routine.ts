@@ -1416,6 +1416,7 @@ function choose(r: RoutineState, m: MotionState, ctx: RoutineCtx, dt: number) {
     if (!m.goal && m.pose === 'stand') goRelieve(r, m, ctx)
     return
   }
+  // Stryker disable next-line BooleanLiteral: `toBowl` clears `beg` at once for a bowl it is hungry for
   if (hungryFor(ctx) && goToBowl(r, ctx, false)) return
   const slot = bedSlots(ctx.spots)[ctx.place]
   if (slot && r.idle >= NIGHT_IDLE && sleepy(r, ctx)) {
@@ -1539,6 +1540,7 @@ function choose(r: RoutineState, m: MotionState, ctx: RoutineCtx, dt: number) {
       peer.routine === 'splashing' ||
       inMud(ctx.spots, peer.pos.x, peer.pos.z) > 0)
   if (
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: with no curiosity the chance is 0, which no draw is below
     curious > 0 &&
     !peerInMud &&
     r.mudAgo >= MUD_EVERY &&
@@ -1685,7 +1687,9 @@ export const walking = (r: RoutineState): boolean => WALKS.has(r.routine) && !r.
 
 /** Whether two bodies touch, or all but: within REACHED of each other, where one stops short. */
 function touching(a: Body, b: Body): boolean {
+  // Stryker disable next-line EqualityOperator: past the last sphere the index gives the last again
   for (let i = 0; i < SPHERES; i++)
+    // Stryker disable next-line EqualityOperator: as above
     for (let k = 0; k < SPHERES; k++) {
       const p = sphereAt(a, i),
         q = sphereAt(b, k)
@@ -1770,10 +1774,8 @@ export function giveWay(
     // It walks round the other while that steps aside, and the other keeps at it if pushed
     r.blockedBy = ms[k]!
     r.blockT = BLOCK_TIME
-    if (ms[k]!.goal) {
-      rs[k]!.aside.copy(ms[k]!.goal!)
-      rs[k]!.asideT = ASIDE_TIME
-    }
+    rs[k]!.aside.copy(ms[k]!.goal!)
+    rs[k]!.asideT = ASIDE_TIME
     if (moved >= STEP_ASIDE_MIN && r.asked++ === 0) continue
     // Penned in, or asked already for nothing: the walker backs straight off and waits a moment,
     // leaving the other room to get out of its way
@@ -1816,6 +1818,7 @@ function backOff(
     l = Math.hypot(ux, uz)
   }
   m.goal = null
+  // Stryker disable next-line ConditionalExpression: with no direction no spot is taken, return or not
   if (l < 1e-6) return
   ux /= l
   uz /= l
@@ -1854,9 +1857,11 @@ function clearTurn(heading: number, own: Body, other: Body): number {
   let qx = 0,
     qz = 0,
     near = Infinity
+  // Stryker disable next-line EqualityOperator: past the last sphere the index gives the last again
   for (let k = 0; k < SPHERES; k++) {
     const q = sphereAt(other, k),
       d = Math.hypot(q.x - h.x, q.z - h.z)
+    // Stryker disable next-line EqualityOperator: of two spheres equally near, either will do
     if (d < near) {
       near = d
       qx = q.x
@@ -1880,6 +1885,7 @@ function offSegment(x: number, z: number, ax: number, az: number, bx: number, bz
   const lx = bx - ax,
     lz = bz - az,
     l2 = lx * lx + lz * lz,
+    // Stryker disable next-line EqualityOperator: a squared length is never exactly 1e-12
     u = l2 > 1e-12 ? Math.max(0, Math.min(1, ((x - ax) * lx + (z - az) * lz) / l2)) : 0
   return Math.hypot(x - ax - u * lx, z - az - u * lz)
 }
@@ -1905,10 +1911,13 @@ function makeWay(
       offSegment(x, z, via.x, via.z, to.x, to.z),
     )
   for (const reach of MAKE_WAY)
+    // Stryker disable next-line EqualityOperator: k = 16 is the spot k = 0 again
     for (let k = 0; k < 16; k++) {
       const a = (k / 16) * Math.PI * 2
       const [x, z] = clamp(m.pos.x + Math.sin(a) * reach, m.pos.z + Math.cos(a) * reach)
+      // Stryker disable next-line EqualityOperator: a step is never exactly 0.05 short
       if (Math.hypot(x - m.pos.x, z - m.pos.z) < reach - 0.05) continue
+      // Stryker disable next-line EqualityOperator: a spot is never exactly PATH_CLEAR off the path
       if (offPath(x, z) < PATH_CLEAR) continue
       if (pieces.some((p) => inOval(p, x, z, WAY_CLEAR))) continue
       goTo(m, x, z, { happy: 0, energy: 0, gait: 'walk', clamp })

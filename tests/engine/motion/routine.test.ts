@@ -46,6 +46,7 @@ import {
   SPLASH_TIME,
   stepAside,
   stepRoutine,
+  STUCK,
   staysPut,
   touch,
   tuckIn,
@@ -84,7 +85,7 @@ import {
   type Spot,
   type Spots,
 } from '@/engine/room/furniture'
-import type { ClampTo } from '@/engine/room/apart'
+import { reachOf, type ClampTo } from '@/engine/room/apart'
 import { seeded } from '../seeded'
 import { meanOf, standIn } from '../puppy/standIn'
 
@@ -3622,6 +3623,1328 @@ describe('held still for its coat', () => {
   })
 })
 
+describe('choosing what to do', () => {
+  const choose = (
+    tweak: (p: Pup) => void = () => {},
+    more: Partial<RoutineCtx> = {},
+    opts: { dt?: number } = {},
+  ) =>
+    frame(
+      'none',
+      (p) => {
+        p.r.touchedAgo = 50
+        tweak(p)
+      },
+      { clamp: noEdge, ...more },
+      opts,
+    ).p
+  const persona = (social: number) => ({ ...BREEDS.shiba.defaultPersona, social })
+  const other = (routine: Routine, x = 1, z = 1, social = 0.5) =>
+    Object.assign(standing(x, z, 0, routine), { persona: persona(social) })
+  const sequence = (...values: number[]) => {
+    let i = 0
+    return () => values[Math.min(i++, values.length - 1)]!
+  }
+
+  describe('greeting', () => {
+    const greeted = (tweak: (p: Pup) => void = () => {}, peer = other('greeting')) => {
+      const p = choose(
+        (q) => {
+          q.r.sniffT = 5
+          tweak(q)
+        },
+        { peer },
+        { dt: 0.5 },
+      )
+      return [p.r.routine, p.r.sniffT]
+    }
+    it('stands to be greeted by the one coming up to it, if not just touched or called', () => {
+      expect(greeted()).toEqual(['greeted', -1])
+      expect(greeted((p) => (p.r.touchedAgo = 4.5))).toEqual(['greeted', -1])
+      expect(greeted((p) => (p.r.touchedAgo = 4.4))[0]).toBe('none')
+      expect(greeted((p) => (p.m.goal = new THREE.Vector3(1, 0, 1)))[0]).toBe('none')
+      expect(greeted((p) => setPose(p.m, 'sit', 99))[0]).toBe('none')
+    })
+
+    // The spot head to head with the other, at (1, 1), from where the puppy stands
+    const spotX = (p: Pup) =>
+      1 + ((p.m.pos.x - 1) / Math.hypot(p.m.pos.x - 1, p.m.pos.z - 1)) * 1.15
+    const spotZ = (p: Pup) =>
+      1 + ((p.m.pos.z - 1) / Math.hypot(p.m.pos.x - 1, p.m.pos.z - 1)) * 1.15
+    const goesUp = (
+      tweak: (p: Pup) => void = () => {},
+      random = 0.5,
+      peer = other('none', 1, 1, 0.5),
+    ) => {
+      const p = choose(
+        (q) => {
+          q.r.greetDue = 10
+          q.r.greetLead = true
+          q.r.greetAgo = 59.5
+          q.r.sniffT = 5
+          q.r.target.set(spotX(q) + 0.03, 0, spotZ(q))
+          tweak(q)
+        },
+        { peer, random: () => random, social: 0.5 },
+        { dt: 0.5 },
+      )
+      return p
+    }
+    it('goes up to the other that is free, once a minute, as likely as it is sociable', () => {
+      const up = goesUp()
+      expect([up.r.routine, up.r.sniffT, up.r.greetDue]).toEqual(['greeting', -1, 0])
+      expect([up.r.target.x, up.r.target.z]).toEqual(
+        [spotX(up), spotZ(up)].map((v) => expect.closeTo(v, 5)),
+      )
+      expect(goesUp((p) => (p.r.greetAgo = 59.4)).r.routine).toBe('none')
+      expect(goesUp((p) => (p.r.greetLead = false)).r.routine).toBe('none')
+      expect(goesUp((p) => (p.r.greetDue = 0)).r.routine).toBe('none')
+      expect(goesUp(() => {}, 0.64).r.routine).toBe('greeting')
+      expect(goesUp(() => {}, 0.66).r.routine).toBe('none')
+      const busy = goesUp(() => {}, 0.5, other('eating'))
+      expect([busy.r.routine, busy.r.greetDue, busy.r.greetAgo]).toEqual(['none', 9.5, 60])
+      expect(goesUp(() => {}, 0.5, Object.assign(other('none'), { free: false })).r.routine).toBe(
+        'none',
+      )
+      expect(goesUp(() => {}, 0.3, other('none', 1, 1, 0)).r.routine).toBe('none')
+      expect(goesUp(() => {}, 0.29, other('none', 1, 1, 0)).r.routine).toBe('greeting')
+    })
+  })
+
+  describe('following the other', () => {
+    const follows = (
+      peerRoutine: Routine,
+      tweak: (p: Pup) => void = () => {},
+      more: Partial<RoutineCtx> = {},
+      peerAt: [number, number] = [-1, -0.5],
+    ) => {
+      const p = choose(
+        (q) => {
+          q.r.mudAgo = 119.5
+          q.r.toMudToo = true
+          tweak(q)
+        },
+        {
+          peer: standing(peerAt[0], peerAt[1], 0, peerRoutine),
+          curious: 0.5,
+          social: 0.8,
+          random: () => 0.39,
+          ...more,
+        },
+        { dt: 0.5 },
+      )
+      return p
+    }
+    it('goes after the other setting off for the mud, or the garden', () => {
+      const mud = follows('toMud')
+      expect([mud.r.routine, mud.r.toMudToo]).toEqual(['following', true])
+      const garden = follows('toGarden', () => {}, {}, [-0.5, -0.2])
+      expect([garden.r.routine, garden.r.toMudToo]).toEqual(['following', false])
+      expect(follows('eating').r.routine).toBe('none')
+      expect(follows('eating').r.toMudToo).toBe(true)
+    })
+
+    it('not for the mud straight after a roll of its own, and not unless curious and sociable', () => {
+      expect(follows('toMud', (p) => (p.r.mudAgo = 119.4)).r.routine).toBe('none')
+      expect(follows('toGarden', (p) => (p.r.mudAgo = 0), {}, [-0.5, -0.2]).r.routine).toBe(
+        'following',
+      )
+      expect(follows('toMud', () => {}, { random: () => 0.41 }).r.routine).toBe('none')
+      expect(follows('toMud', () => {}, { social: undefined, random: () => 0.24 }).r.routine).toBe(
+        'following',
+      )
+      expect(follows('toMud', () => {}, { social: undefined, random: () => 0.26 }).r.routine).toBe(
+        'none',
+      )
+      expect(follows('toMud', (p) => setPose(p.m, 'sit', 99)).r.routine).toBe('none')
+    })
+
+    it('not when it is no farther from there than the other', () => {
+      expect(follows('toMud', () => {}, {}, [0.12, -0.12]).r.routine).toBe('none')
+    })
+  })
+
+  describe('playing', () => {
+    const near = (apart: number, routine: Routine) => other(routine, apart, 0)
+    const answers = (
+      tweak: (p: Pup) => void = () => {},
+      random = 0.5,
+      apart = 0.9,
+      more: Partial<RoutineCtx> = {},
+    ) => {
+      const p = choose(
+        (q) => {
+          q.m.pos.set(0, 0, 0)
+          q.r.playAgo = 89.5
+          q.care = { ...q.care, energy: 0.5 }
+          tweak(q)
+        },
+        { peer: near(apart, 'inviting'), random: () => random, energy: 0.6, social: 0.8, ...more },
+        { dt: 0.5 },
+      )
+      return p
+    }
+    it('answers one asking it to play, by its energy and liking for company', () => {
+      const yes = answers()
+      expect([yes.r.routine, yes.r.playT, yes.r.answered]).toEqual(['sparring', 0.5, true])
+      expect(answers(() => {}, 0.62).r.routine).toBe('sparring')
+      expect(answers(() => {}, 0.65).r.routine).toBe('none')
+      // With no energy to play, only the one chance in three
+      expect(answers(() => {}, 0.3, 0.9, { energy: 0 }).r.routine).toBe('none')
+      expect(answers(() => {}, 0.29, 0.9, { energy: 0 }).r.routine).toBe('sparring')
+      const sitting = answers((p) => setPose(p.m, 'sit', 99))
+      expect([sitting.r.routine, sitting.r.answered]).toEqual(['none', false])
+    })
+    it('says no when too close, too tired or just done playing, and answers once', () => {
+      for (const no of [
+        answers(() => {}, 0.5, 0.89),
+        answers((p) => (p.care = { ...p.care, energy: 0.49 })),
+        answers((p) => (p.r.playAgo = 80)),
+      ]) {
+        expect([no.r.routine, no.r.answered]).toEqual(['none', true])
+      }
+      const again = answers((p) => (p.r.answered = true))
+      expect(again.r.routine).toBe('none')
+    })
+
+    const asks = (tweak: (p: Pup) => void = () => {}, random = 0.019, peer = near(0.9, 'none')) =>
+      choose(
+        (q) => {
+          q.m.pos.set(0, 0, 0)
+          q.r.playAgo = 89.5
+          q.r.alone = 14.5
+          q.care = { ...q.care, energy: 0.5 }
+          q.r.playT = 5
+          tweak(q)
+        },
+        { peer, random: () => random, energy: 1, social: 0.5 },
+        { dt: 0.5 },
+      )
+    it('now and then asks the other to play, when left alone a while', () => {
+      const bow = asks()
+      expect([bow.r.routine, bow.r.playT]).toEqual(['inviting', 0])
+      expect(asks(() => {}, 0.02).r.routine).toBe('none')
+      expect(asks((p) => (p.r.alone = 14.4)).r.routine).toBe('none')
+      expect(asks((p) => (p.r.playAgo = 80)).r.routine).toBe('none')
+      expect(asks((p) => (p.care = { ...p.care, energy: 0.49 })).r.routine).toBe('none')
+      expect(asks(() => {}, 0.019, near(0.89, 'none')).r.routine).toBe('none')
+      expect(asks(() => {}, 0.019, near(0.9, 'eating')).r.routine).toBe('none')
+    })
+  })
+
+  describe('a nap by day', () => {
+    const naps = (tweak: (p: Pup) => void = () => {}, more: Partial<RoutineCtx> = {}) =>
+      choose(
+        (q) => {
+          q.r.alone = 119.5
+          q.r.begAgo = 0
+          q.care = { ...q.care, hunger: 0.69, energy: 0.8 }
+          tweak(q)
+        },
+        { cuddly: 0, energy: 0.5, random: () => 0.9, ...more },
+        { dt: 0.5 },
+      )
+    it('falls after two minutes alone, when not hungry', () => {
+      expect(naps().r.routine).toBe('settling')
+      expect(naps((p) => (p.r.alone = 119.4)).r.routine).toBe('none')
+      expect(naps((p) => (p.care = { ...p.care, hunger: 0.7 })).r.routine).toBe('none')
+    })
+    it('is in its bed if cuddly or tired, else where it stands', () => {
+      const where = (cuddly: number, energy: number) => {
+        const p = naps((q) => (q.care = { ...q.care, energy }), { cuddly })
+        return [p.r.routine, p.r.nap]
+      }
+      expect(where(0.6, 0.8)).toEqual(['toBed', 'bed'])
+      expect(where(0.59, 0.8)).toEqual(['settling', 'floor'])
+      expect(where(0, 0.4)).toEqual(['settling', 'floor'])
+      expect(where(0, 0.39)).toEqual(['toBed', 'bed'])
+    })
+    it('lies down on either side, as it happens', () => {
+      expect([0.49, 0.5].map((random) => naps(() => {}, { random: () => random }).r.side)).toEqual([
+        -1, 1,
+      ])
+    })
+    it('settles by the other lying only when too near it', () => {
+      const lie = (peer: Peer) => naps((p) => p.m.pos.set(0, 0, 0), { peer }).r.routine
+      expect(lie(standing(3, 3, 0))).toBe('settling')
+      expect(lie(Object.assign(standing(0, 0.7, 0), { pose: 'sleep' as const }))).toBe('settling')
+      expect(lie(Object.assign(standing(0, 0.69, 0), { pose: 'sleep' as const }))).not.toBe(
+        'settling',
+      )
+    })
+  })
+
+  describe('hungry', () => {
+    const asks = (tweak: (p: Pup) => void = () => {}, more: Partial<RoutineCtx> = {}) => {
+      const p = choose(
+        (q) => {
+          q.r.begAgo = 29.5
+          q.care = { ...q.care, hunger: 0.7 }
+          tweak(q)
+        },
+        more,
+        { dt: 0.5 },
+      )
+      return [p.r.routine, p.r.beg]
+    }
+    it('goes to ask at its empty bowl, from hunger 0.7 and every thirty seconds', () => {
+      expect(asks()).toEqual(['toBowl', true])
+      expect(asks((p) => (p.care = { ...p.care, hunger: 0.69 }))[0]).toBe('none')
+      expect(asks((p) => (p.r.begAgo = 29.4))[0]).toBe('none')
+    })
+    it('with no bowl to go to, carries on with what else it does', () => {
+      const wanders = (more: Partial<RoutineCtx>) => {
+        const p = choose(
+          (q) => {
+            q.r.mudAgo = 150
+            q.r.idle = 50
+            q.r.begAgo = 50
+            q.care = { ...q.care, hunger: 0.8 }
+            q.m.pos.set(0, 0, 0)
+          },
+          { spots: { ...SPOTS, bowls: [] }, curious: 1, random: () => 0, ...more },
+        )
+        return [p.r.target.x, p.r.target.z]
+      }
+      const mud = [SPOTS.mud.center.x, SPOTS.mud.center.z].map((v) => expect.closeTo(v, 5))
+      expect(wanders({ bowl: 1 })).toEqual(mud)
+    })
+  })
+
+  describe('wandering into the mud', () => {
+    const wanders = (
+      tweak: (p: Pup) => void = () => {},
+      more: Partial<RoutineCtx> = {},
+      dt = 0.5,
+    ) =>
+      choose(
+        (q) => {
+          q.r.mudAgo = 119.5
+          q.r.idle = 19.5
+          tweak(q)
+        },
+        { curious: 0.5, random: () => 0.008, ...more },
+        { dt },
+      ).r.routine
+    it('now and then, by day, left alone and not just after a roll', () => {
+      expect(wanders()).toBe('toMud')
+      expect(wanders((p) => (p.r.mudAgo = 119.4))).toBe('none')
+      expect(wanders((p) => (p.r.idle = 19.4))).toBe('none')
+      expect(wanders(() => {}, { random: () => 0.009 })).toBe('none')
+      expect(wanders(() => {}, { curious: 1, random: () => 1 / 30 }, 1)).toBe('none')
+      expect(wanders(() => {}, { curious: 1, random: () => 0.0333 }, 1)).toBe('toMud')
+    })
+    it('not while the other is on its way there or in it', () => {
+      const room = (peer: Peer) => wanders(() => {}, { peer })
+      expect(room(standing(2, 2, 0, 'toMud'))).toBe('none')
+      expect(room(standing(2, 2, 0, 'splashing'))).toBe('none')
+      const inIt = standing(SPOTS.mud.center.x, SPOTS.mud.center.z, 0, 'none')
+      expect(room(inIt)).toBe('none')
+      expect(room(standing(2, 2, 0, 'none'))).toBe('toMud')
+    })
+  })
+
+  describe('going to bed at night', () => {
+    const night = (tweak: (p: Pup) => void) => {
+      const p = frame(
+        'none',
+        (q) => {
+          q.r.idle = 89.5
+          q.r.touchedAgo = 50
+          tweak(q)
+        },
+        { clamp: noEdge },
+        { now: at(23), dt: 0.5 },
+      ).p
+      return [p.r.routine, p.r.tired]
+    }
+    it('after a minute and a half untouched, tired if it has little energy', () => {
+      expect(night(() => {})).toEqual(['toBed', false])
+      expect(night((p) => (p.r.idle = 89.4))[0]).toBe('none')
+      const energy = (e: number) => night((p) => (p.care = { ...p.care, energy: e }))[1]
+      expect([energy(0.19), energy(0.2), energy(0.5)]).toEqual([true, false, false])
+    })
+  })
+
+  describe('relieving itself', () => {
+    const goes = (tweak: (p: Pup) => void = () => {}, ...random: number[]) => {
+      const p = choose(
+        (q) => {
+          q.care = { ...q.care, bladder: 1 }
+          tweak(q)
+        },
+        { random: sequence(...random) },
+      )
+      return [p.r.routine, p.r.kind]
+    }
+    it('squats where it is, unless the garden comes up in three of ten', () => {
+      expect(goes(() => {}, 0.3, 0.5)[0]).toBe('relieving')
+      expect(goes(() => {}, 0.29, 0.5)[0]).toBe('toGarden')
+    })
+    it('poops oftener in the half hour after a meal', () => {
+      expect(goes((p) => (p.r.fedAgo = 1799.5), 0.5, 0.5)[1]).toBe('poop')
+      expect(goes((p) => (p.r.fedAgo = 1800), 0.5, 0.5)[1]).toBe('pee')
+    })
+  })
+})
+
+describe('being held, weighed, or just left', () => {
+  it('holding still ends a pending weighing, and stops what it was doing', () => {
+    const r = createRoutineState()
+    r.routine = 'eating'
+    r.weigh = true
+    r.idle = r.alone = 50
+    const m = createMotionState()
+    m.goal = new THREE.Vector3(1, 0, 1)
+    m.face = 1
+    m.sitGoal = m.bowGoal = 1
+    holdStill(r, m, 'bathing')
+    expect([r.routine, r.held, r.weigh, r.idle, r.alone]).toEqual([
+      'bathing',
+      'bathing',
+      false,
+      0,
+      0,
+    ])
+    expect([m.goal, m.face, m.sitGoal, m.bowGoal]).toEqual([null, null, 0, 0])
+  })
+
+  it('holding still wakes a sleeper with a stretch, and waits for a stretch to finish', () => {
+    const r = createRoutineState()
+    const m = createMotionState()
+    r.routine = 'sleeping'
+    holdStill(r, m, 'brushing')
+    expect(r.routine).toBe('stretch')
+    m.goal = new THREE.Vector3(1, 0, 1)
+    holdStill(r, m, 'brushing')
+    expect([r.routine, m.goal]).toEqual(['stretch', expect.anything()])
+  })
+
+  it('letting go frees one held, and leaves a different routine as it is', () => {
+    for (const [routine, after] of [
+      ['bathing', 'none'],
+      ['brushing', 'none'],
+      ['eating', 'eating'],
+    ] as const) {
+      const r = createRoutineState()
+      r.routine = routine
+      r.held = 'bathing'
+      r.idle = r.alone = 50
+      letGo(r)
+      expect([r.routine, r.held, r.idle, r.alone]).toEqual([after, null, 0, 0])
+    }
+  })
+
+  it.each([
+    ['held', (r: RoutineState) => (r.held = 'bathing')],
+    ['eating', (r: RoutineState) => (r.routine = 'eating')],
+    ['on the scale', (r: RoutineState) => (r.routine = 'onScale')],
+    ['in the mud', (r: RoutineState) => (r.routine = 'splashing')],
+    ['settling', (r: RoutineState) => (r.routine = 'settling')],
+    [
+      'asleep on the floor',
+      (r: RoutineState) => Object.assign(r, { routine: 'sleeping', nap: 'floor' }),
+    ],
+    ['being greeted', (r: RoutineState) => (r.routine = 'greeted')],
+    [
+      'turning in at its bowl',
+      (r: RoutineState) => Object.assign(r, { routine: 'toBowl', there: true }),
+    ],
+    ['making way', (r: RoutineState) => (r.waitT = 1)],
+  ])('nobody shoves one %s', (_name, set) => {
+    const r = createRoutineState()
+    set(r)
+    expect(staysPut(r)).toBe(true)
+  })
+
+  it.each([
+    ['walking', (r: RoutineState) => (r.routine = 'toBowl')],
+    [
+      'asleep in its bed',
+      (r: RoutineState) => Object.assign(r, { routine: 'sleeping', nap: 'bed' }),
+    ],
+    ['asleep at night', (r: RoutineState) => (r.routine = 'sleeping')],
+    [
+      'at the place it follows to',
+      (r: RoutineState) => Object.assign(r, { routine: 'following', there: true }),
+    ],
+    ['free', () => {}],
+  ])('one %s is pushed about as ever', (_name, set) => {
+    const r = createRoutineState()
+    set(r)
+    expect(staysPut(r)).toBe(false)
+  })
+})
+
+describe('making way for a while', () => {
+  const aside = (tweak: (p: Pup) => void, dt = 0.5) =>
+    frame(
+      'none',
+      (p) => {
+        p.m.pos.set(0, 0, 0)
+        p.r.asideT = 1
+        tweak(p)
+      },
+      { clamp: noEdge },
+      { dt },
+    ).p
+
+  it('walks to its place off to the side, once, for as long as it was told to', () => {
+    const p = aside((q) => q.r.aside.set(1, 0, 2))
+    expect([p.r.asideT, p.m.goal?.x, p.m.goal?.z]).toEqual([0.5, 1, 2])
+    const going = aside((q) => {
+      q.r.aside.set(1, 0, 2)
+      q.m.goal = new THREE.Vector3(5, 0, 5)
+    })
+    expect(going.m.goal!.x).toBe(5)
+  })
+
+  it('is done once within 6 cm of it', () => {
+    const at = (x: number, z: number) =>
+      aside((q) => {
+        q.m.pos.set(0.5, 0, 0.5)
+        q.r.aside.set(0.5 + x, 0, 0.5 + z)
+      })
+    expect([at(0.04, 0.04).r.asideT, at(0.07, 0).r.asideT]).toEqual([0, 0.5])
+    expect(aside((q) => q.r.aside.set(0.06, 0, 0)).r.asideT).toBe(0)
+    expect(
+      aside((q) => {
+        q.m.pos.set(0, 0, 0.5)
+        q.r.aside.set(0.5, 0, 0)
+      }).m.goal,
+    ).not.toBeNull()
+    expect(
+      aside((q) => {
+        q.m.pos.set(0.5, 0, 0)
+        q.r.aside.set(0, 0, 0.5)
+      }).m.goal,
+    ).not.toBeNull()
+  })
+})
+
+/** Walkers heading for places, stuck and getting no nearer, and a frame of `giveWay` for them. */
+const walkers = (...specs: [[number, number], [number, number]][]) =>
+  specs.map(([from, to]) => {
+    const p = pup(from[0], from[1])
+    p.r.routine = 'toBowl'
+    p.r.target.set(to[0], 0, to[1])
+    p.r.via.copy(p.r.target)
+    p.r.stuckT = STUCK
+    p.r.around.side = 1
+    return p
+  })
+const give = (
+  pups: Pup[],
+  {
+    free,
+    clamp = noEdge,
+    spots,
+  }: { free?: boolean[]; clamp?: (x: number, z: number) => [number, number]; spots?: Spots } = {},
+) => {
+  const ms = pups.map((p) => p.m)
+  const bodies = ms.map((m) => bodyOf(m.pos, m.heading, m.pose, SHAPE, createBody()))
+  giveWay(
+    pups.map((p) => p.r),
+    ms,
+    bodies,
+    free ?? pups.map(() => false),
+    clamp,
+    spots,
+  )
+}
+
+describe('making way for each other', () => {
+  const goal = (p: Pup) => (p.m.goal ? [p.m.goal.x, p.m.goal.z] : null)
+
+  it('the one further from its place steps aside, waits, and goes the other way round after twice', () => {
+    const [a, b] = walkers(
+      [
+        [-1, 0],
+        [1, 0],
+      ],
+      [
+        [-0.7, 0],
+        [-0.4, 0],
+      ],
+    )
+    give([a!, b!])
+    expect([a!.r.waitT, a!.r.yieldTo, goal(a!), a!.r.yields, a!.r.around.side]).toEqual([
+      4,
+      b!.r,
+      [-1, 0.6],
+      1,
+      1,
+    ])
+    expect([b!.r.waitT, b!.r.stuckT, b!.r.nearest, a!.r.backedOff]).toEqual([0, 0, Infinity, 0])
+    a!.r.waitT = 0
+    a!.r.stuckT = STUCK
+    b!.r.stuckT = STUCK
+    give([a!, b!])
+    expect([a!.r.yields, a!.r.around.side]).toEqual([0, -1])
+  })
+
+  it('of two as far, the first steps aside', () => {
+    const [a, b] = walkers(
+      [
+        [0, 0],
+        [0.5, 0],
+      ],
+      [
+        [0.25, 0],
+        [-0.25, 0],
+      ],
+    )
+    give([a!, b!])
+    expect([a!.r.waitT, b!.r.waitT]).toEqual([4, 0])
+  })
+
+  it('backs off along the other’s way when there is no room to step aside', () => {
+    const [a, b] = walkers(
+      [
+        [-1, 0],
+        [1, 0],
+      ],
+      [
+        [-0.7, 0],
+        [-0.4, 0],
+      ],
+    )
+    give([a!, b!], { clamp: () => [-1, 0] })
+    expect([a!.r.waitT, a!.r.backedOff, a!.m.goal]).toEqual([4, 1, null])
+  })
+
+  it('does not act before STUCK seconds, nor for one standing or already waiting', () => {
+    const waits = (tweak: (p: Pup) => void, both = true) => {
+      const [a, b] = walkers(
+        [
+          [-1, 0],
+          [1, 0],
+        ],
+        [
+          [-0.7, 0],
+          [-0.4, 0],
+        ],
+      )
+      tweak(a!)
+      if (both) tweak(b!)
+      give([a!, b!])
+      return [a!.r.waitT, b!.r.waitT]
+    }
+    expect(waits((p) => (p.r.stuckT = STUCK - 0.01))).toEqual([0, 0])
+    expect(waits((p) => (p.r.routine = 'eating'))).toEqual([0, 0])
+    expect(waits((p) => (p.r.waitT = 1))).toEqual([1, 1])
+    expect(waits((p) => (p.r.routine = 'eating'), false)).toEqual([0, 0])
+  })
+
+  it('makes way again for one that waits on it in its way, which is told it is no nearer', () => {
+    const [a, b] = walkers(
+      [
+        [-1, 0],
+        [1, 0],
+      ],
+      [
+        [-0.7, 0],
+        [-0.4, 0],
+      ],
+    )
+    b!.r.waitT = 2
+    give([a!, b!])
+    expect([a!.r.waitT, a!.r.stuckT, a!.r.nearest, b!.r.backedOff]).toEqual([0, 0, Infinity, 0])
+    expect(b!.m.goal).not.toBeNull()
+    const [c, d] = walkers(
+      [
+        [-1, 0],
+        [1, 0],
+      ],
+      [
+        [-0.7, 0],
+        [-0.4, 0],
+      ],
+    )
+    d!.r.waitT = 2
+    give([c!, d!], { clamp: () => [-0.7, 0] })
+    expect(d!.r.backedOff).toBe(1)
+  })
+
+  it('walks round the one that moved aside while it does, and drops it when it is gone', () => {
+    const [a, b] = walkers(
+      [
+        [-1, 0],
+        [1, 0],
+      ],
+      [
+        [-0.7, 0],
+        [-0.4, 0],
+      ],
+    )
+    a!.r.blockedBy = b!.m
+    a!.r.blockT = 2
+    a!.r.stuckT = 0
+    give([a!, b!])
+    const body = bodyOf(b!.m.pos, b!.m.heading, b!.m.pose, SHAPE, createBody())
+    expect(a!.r.blocker[0]).toEqual({ x: body.chest.x, z: body.chest.z, r: reachOf(body) })
+    const [c, d] = walkers(
+      [
+        [-1, 0],
+        [1, 0],
+      ],
+      [
+        [-0.7, 0],
+        [-0.4, 0],
+      ],
+    )
+    c!.r.blockedBy = createMotionState()
+    c!.r.blockT = 2
+    c!.r.stuckT = 0
+    give([c!, d!])
+    expect(c!.r.blockT).toBe(0)
+    const [e, f] = walkers(
+      [
+        [-1, 0],
+        [1, 0],
+      ],
+      [
+        [-0.7, 0],
+        [-0.4, 0],
+      ],
+    )
+    f!.r.blockedBy = e!.m
+    f!.r.blockT = 2
+    f!.r.stuckT = 0
+    e!.r.stuckT = 0
+    give([e!, f!])
+    expect([f!.r.blockT, f!.r.blocker[0].x]).toEqual([2, e!.m.pos.x])
+    expect(e!.r.blocker[0]).toEqual({ x: 0, z: 0, r: 0 })
+  })
+})
+
+describe('one standing in the way', () => {
+  const standingBy = (at: [number, number]) => {
+    const [a, b] = walkers(
+      [
+        [0, 0],
+        [3, 0],
+      ],
+      [at, at],
+    )
+    b!.r.routine = 'none'
+    b!.r.stuckT = 0
+    return [a!, b!] as const
+  }
+  const goal = (p: Pup) => (p.m.goal ? [p.m.goal.x, p.m.goal.z] : null)
+
+  it('is asked to step aside from where the ball is, and the walker walks round it meanwhile', () => {
+    const [a, b] = standingBy([1.5, 0])
+    give([a, b], { free: [false, true] })
+    expect(goal(b)).toEqual([expect.closeTo(0.9, 5), expect.closeTo(0, 5)])
+    expect([a.r.asked, a.r.blockedBy, a.r.blockT, a.r.stuckT, a.r.waitT]).toEqual([1, b.m, 4, 0, 0])
+    expect([b.r.aside.x, b.r.aside.z, b.r.asideT]).toEqual([b.m.goal!.x, b.m.goal!.z, 3])
+  })
+
+  it('is pushed off away from the walker when it is pressed against it, not in its way', () => {
+    const [a, b] = standingBy([0, 0.6])
+    give([a, b], { free: [false, true] })
+    expect(goal(b)).toEqual([expect.closeTo(0, 5), expect.closeTo(1.2, 5)])
+    expect([a.r.asked, a.r.blockedBy]).toEqual([1, b.m])
+    const [c, d] = standingBy([0, 3])
+    give([c, d], { free: [false, true] })
+    expect([c.r.blockedBy, c.r.asked, d.m.goal]).toEqual([null, 0, null])
+  })
+
+  it('leaves alone one that cannot step aside, one not free, and a walker not yet stuck', () => {
+    const [a, b] = standingBy([1.5, 0])
+    give([a, b], { free: [false, false] })
+    expect([a.r.blockedBy, b.m.goal]).toEqual([null, null])
+    const [c, d] = standingBy([1.5, 0])
+    c.r.stuckT = STUCK - 0.01
+    give([c, d], { free: [false, true] })
+    expect([c.r.blockedBy, d.m.goal]).toEqual([null, null])
+    const [e, f] = standingBy([1.5, 0])
+    e.r.waitT = 1
+    give([e, f], { free: [false, true] })
+    expect([e.r.blockedBy, f.m.goal]).toEqual([null, null])
+  })
+
+  it('asked again for nothing, the walker backs straight off and waits a moment', () => {
+    const [a, b] = standingBy([1.5, 0])
+    give([a, b], { free: [false, true] })
+    a.r.stuckT = STUCK
+    a.r.nearest = 1
+    give([a, b], { free: [false, true] })
+    expect([a.r.asked, a.r.nearest, a.r.backedOff, a.r.waitT, a.r.yieldTo]).toEqual([
+      0,
+      Infinity,
+      1,
+      2,
+      null,
+    ])
+    expect(goal(a)).toEqual([expect.closeTo(-0.6, 5), expect.closeTo(0, 5)])
+    expect([b.r.aside.x, b.r.aside.z]).toEqual([expect.closeTo(1.5, 5), expect.closeTo(0.6, 5)])
+  })
+
+  it('goes back to where it stood, when the other has nowhere to step off to', () => {
+    const [a, b] = standingBy([1.5, 0])
+    const pinned = (x: number, z: number): [number, number] =>
+      x === 0 || z === 0 ? [x, z] : [1.5, 0]
+    give([a, b], { free: [false, true], clamp: pinned })
+    a.r.stuckT = STUCK
+    give([a, b], { free: [false, true], clamp: () => [1.5, 0] })
+    expect([b.r.aside.x, b.r.aside.z]).toEqual([a.m.pos.x, a.m.pos.z])
+  })
+})
+
+describe('a frame of the routine', () => {
+  const one = (
+    routine: Routine,
+    tweak: (p: Pup) => void = () => {},
+    more: Partial<RoutineCtx> = {},
+    opts: { dt?: number; now?: number } = {},
+  ) =>
+    frame(
+      routine,
+      (p) => {
+        p.r.touchedAgo = 50
+        tweak(p)
+      },
+      { clamp: noEdge, ...more },
+      { dt: 0.5, ...opts },
+    )
+
+  it('keeps the answer to an ask to play only while the other still asks', () => {
+    const answered = (peer?: Peer) =>
+      one('eating', (p) => (p.r.answered = true), { peer }).p.r.answered
+    expect([
+      answered(),
+      answered(standing(1, 1, 0, 'none')),
+      answered(standing(1, 1, 0, 'inviting')),
+    ]).toEqual([false, false, true])
+  })
+
+  it('goes back to its place if pushed more than 6 cm off it while turning in there', () => {
+    const pushed = (off: number) =>
+      one(
+        'sleeping',
+        (p) => {
+          p.m.pose = 'sleep'
+          p.r.nap = null
+          p.r.there = true
+          p.r.turnLeft = 3
+          p.m.face = 1
+          p.m.pos.set(0, 0, 0)
+          p.r.target.set(off, 0, 0)
+        },
+        {},
+        { now: at(23) },
+      ).p
+    const back = pushed(0.07)
+    expect([back.r.there, back.r.turnLeft, back.m.face]).toEqual([false, null, null])
+    const stays = pushed(0.06)
+    expect([stays.r.there, stays.r.turnLeft, stays.m.face]).toEqual([true, 3, 1])
+  })
+
+  it('counts what it does for the care, and writes it up every ten seconds', () => {
+    const counts = (counter: 'awake' | 'sulking' | 'passing' | 'moving', before: number) => {
+      const { p } = one('bathing', (q) => {
+        q.r[counter] = before
+        if (counter === 'sulking')
+          q.care = addMess(q.care, { kind: 'pee', x: 0, z: 0, createdAt: 0 })
+        if (counter === 'moving') q.m.speed = 0.1
+      })
+      return p.r[counter]
+    }
+    for (const counter of ['awake', 'sulking', 'passing', 'moving'] as const) {
+      expect([counts(counter, 9.4), counts(counter, 9.5)]).toEqual([9.9, 0])
+    }
+  })
+
+  it('writes up nothing while there is nothing counted, and tires only moving faster than 0.05', () => {
+    const quiet = one('bathing')
+    expect(quiet.ev.care).toBe(quiet.p.care)
+    const slow = one('bathing', (p) => (p.m.speed = 0.05))
+    expect(slow.ev.care).toBe(slow.p.care)
+    expect(slow.p.r.moving).toBe(0)
+    const fast = one('bathing', (p) => (p.m.speed = 0.06))
+    expect(fast.ev.care).not.toBe(fast.p.care)
+    expect(fast.p.r.moving).toBe(0.5)
+  })
+
+  it('counts a meal once it is over, however it ended', () => {
+    const fed = (routine: Routine, eaten: number) =>
+      one(
+        routine,
+        (p) => {
+          p.r.eaten = eaten
+          p.r.fedAgo = 100
+        },
+        { bowl: 1 },
+      ).p.r
+    expect([fed('none', 0.5).eaten, fed('none', 0.5).fedAgo]).toEqual([0, 0])
+    expect([fed('eating', 0.5).eaten, fed('eating', 0.5).fedAgo]).toEqual([0.625, 100.5])
+    expect([fed('none', 0).eaten, fed('none', 0).fedAgo]).toEqual([0, 100.5])
+  })
+
+  it('remembers what the other was doing, as nothing when it is gone', () => {
+    expect(one('eating', () => {}, { peer: standing(1, 1, 0, 'toMud') }).p.r.peerWas).toBe('toMud')
+    expect(one('eating').p.r.peerWas).toBe('none')
+  })
+
+  describe('with the ball', () => {
+    const ball = (routine: Routine, tweak: (p: Pup) => void = () => {}) =>
+      one(
+        routine,
+        (p) => {
+          p.m.face = 1
+          p.m.bowGoal = 0.7
+          p.r.weigh = true
+          tweak(p)
+        },
+        { busy: true, bowl: 1 },
+      ).p
+
+    it('drops everything it was doing, and a weighing it was asked for', () => {
+      const p = ball('toBowl', (q) => (q.r.t = 5))
+      expect([p.r.routine, p.r.weigh, p.r.idle, p.r.alone]).toEqual(['none', false, 0, 0])
+      expect(ball('none', (q) => (q.r.t = 5)).r.t).toBe(5.5)
+    })
+
+    it('but a very hungry puppy at its meal, or one held for its coat, goes on', () => {
+      const hungry = (q: Pup) => (q.care = { ...q.care, hunger: 0.7 })
+      expect(ball('eating', hungry).r.routine).toBe('eating')
+      expect(ball('eating').r.routine).toBe('none')
+      expect(ball('bathing', (q) => (q.r.held = 'bathing')).r.routine).toBe('bathing')
+    })
+
+    it('gets up from a nap at once, and only from a nap', () => {
+      const pose = (nap: 'floor' | null, start: 'sit' | 'stand') =>
+        ball('settling', (q) => {
+          q.r.nap = nap
+          if (start === 'sit') setPose(q.m, 'sit', 99)
+          q.m.poseT = 5
+        }).m
+      expect(pose('floor', 'sit').pose).toBe('stand')
+      expect(pose(null, 'sit').pose).toBe('sit')
+      expect(pose('floor', 'stand').poseT).toBe(5)
+    })
+
+    it('stops turning to the other or the puddle, but not elsewhere', () => {
+      const face = (routine: Routine) => ball(routine).m.face
+      expect(
+        ['inviting', 'sparring', 'following', 'splashing', 'toMud'].map((r) => face(r as Routine)),
+      ).toEqual([null, null, null, null, null])
+      expect(['greeting', 'toBowl', 'eating'].map((r) => face(r as Routine))).toEqual([1, 1, 1])
+    })
+
+    it('gets up from rolling, but not from sitting, and straightens from the squat', () => {
+      const rolling = ball('splashing', (q) => {
+        setPose(q.m, 'roll')
+        q.r.wallow = 'roll'
+      })
+      expect(rolling.m.pose).toBe('stand')
+      const other = ball('splashing', (q) => setPose(q.m, 'sit', 99))
+      expect(other.m.pose).toBe('sit')
+      const squat = ball('relieving', (q) => (q.m.sitGoal = 0.5))
+      expect([squat.m.sitGoal, squat.m.bowGoal]).toEqual([0, 0])
+      expect([ball('eating').m.bowGoal, ball('eating').m.sitGoal]).toEqual([0.7, 0])
+    })
+  })
+
+  describe('making way', () => {
+    const aside = (routine: Routine, more: Partial<RoutineCtx> = {}) =>
+      one(
+        routine,
+        (p) => {
+          p.r.asideT = 1
+          p.r.aside.set(2, 0, 2)
+        },
+        more,
+      ).p
+    it('goes where it was asked to while free and doing nothing, and gives it up otherwise', () => {
+      expect(aside('none').r.asideT).toBe(0.5)
+      expect(aside('none').m.goal).not.toBeNull()
+      expect(aside('none', { busy: true }).r.asideT).toBe(0)
+      expect(aside('bathing').r.asideT).toBe(0)
+    })
+  })
+})
+
+describe('being weighed', () => {
+  it('stops what it was doing, stretching first if asleep, and counts as weighing from then', () => {
+    const asked = (routine: Routine) => {
+      const r = createRoutineState()
+      const m = createMotionState()
+      r.routine = routine
+      r.idle = r.alone = 50
+      m.goal = new THREE.Vector3(1, 0, 1)
+      goWeigh(r, m)
+      return [r.routine, r.weigh, r.idle, m.goal]
+    }
+    expect(asked('eating')).toEqual(['toScale', true, 0, null])
+    expect(asked('sleeping')[0]).toBe('stretch')
+    const stretching = asked('stretch')
+    expect([stretching[0], stretching[3]]).toEqual(['stretch', expect.anything()])
+  })
+
+  it.each([
+    ['toScale', false, true],
+    ['onScale', false, true],
+    ['stretch', true, true],
+    ['stretch', false, false],
+    ['none', true, false],
+  ] as const)('%s, asked: %s, is weighing: %s', (routine, weigh, weighed) => {
+    const r = createRoutineState()
+    r.routine = routine
+    r.weigh = weigh
+    expect(weighing(r)).toBe(weighed)
+  })
+})
+
+describe('setting off for the mud', () => {
+  it('remembers where it came from, to go back to', () => {
+    const r = createRoutineState()
+    const m = createMotionState()
+    m.pos.set(0.3, 0, -0.4)
+    goToMud(r, m, SPOTS, noEdge)
+    expect([r.routine, r.from.x, r.from.z]).toEqual(['toMud', 0.3, -0.4])
+  })
+})
+
+/** Furniture all over the room, so there is nowhere clear to step aside to. */
+const hugeBed = { ...SPOTS.beds[0]!, center: new THREE.Vector3(0, 0, 0), radius: 50, depth: 50 }
+const packedRoom: Spots = { ...SPOTS, beds: [hugeBed], bowls: [], scale: hugeBed }
+
+describe('backing off', () => {
+  /** Two walkers touching, each as [x, z, toX, toZ]; the first is further from its place. */
+  const two = (a: number[], b: number[]) =>
+    walkers(
+      [
+        [a[0]!, a[1]!],
+        [a[2]!, a[3]!],
+      ],
+      [
+        [b[0]!, b[1]!],
+        [b[2]!, b[3]!],
+      ],
+    ) as [Pup, Pup]
+  const goal = (p: Pup) => (p.m.goal ? [p.m.goal.x, p.m.goal.z] : null)
+  const packed = packedRoom
+
+  it('backs along the other’s way when no spot is clear of the furniture to step aside to', () => {
+    const [a, b] = two([-1, 0, 1, 0], [-0.7, 0, -0.4, 0])
+    give([a, b], { spots: packed })
+    expect([a.r.waitT, a.r.backedOff]).toEqual([4, 1])
+    expect(goal(a)).toEqual([expect.closeTo(-0.4, 5), expect.closeTo(0, 5)])
+  })
+
+  it('backs away from the other when it is already at its place', () => {
+    const [a, b] = two([-1, 0, 1, 0], [-0.7, 0, -0.7, 0])
+    give([a, b], { spots: packed })
+    expect(goal(a)).toEqual([expect.closeTo(-1.6, 5), expect.closeTo(0, 5)])
+  })
+
+  it('stands still when it is on top of the other, and when there is no room at all', () => {
+    const [a, b] = two([-0.7, 0, 1, 0], [-0.7, 0, -0.7, 0])
+    give([a, b], { spots: packed })
+    expect([a.r.backedOff, goal(a)]).toEqual([1, null])
+    const [c, d] = two([-1, 0, 1, 0], [-0.7, 0, -0.4, 0])
+    give([c, d], { spots: packed, clamp: () => [-1, 0] })
+    expect([c.r.backedOff, goal(c)]).toEqual([1, null])
+    const [e, f] = two([-1, 0, 1, 0], [-0.7, 0, -0.4, 0])
+    give([e, f], { spots: packed, clamp: (x, z) => [x, Math.max(z, -0.15)] })
+    expect(goal(e)).not.toBeNull()
+  })
+
+  it('turns off along the edge when the way straight back is shut', () => {
+    const [a, b] = two([-1, 0, 1, 0], [-0.7, 0, -0.4, 0])
+    give([a, b], { spots: packed, clamp: (x, z) => [Math.min(x, -0.9), z] })
+    expect(goal(a)).toEqual([expect.closeTo(-1, 3), expect.closeTo(0.6, 3)])
+    const [c, d] = two([-1, 0, 1, 0], [-0.7, 0, -0.4, 0])
+    give([c, d], {
+      spots: packed,
+      clamp: (x, z) => [Math.min(x, -0.9), Math.max(-0.3, Math.min(z, 0.3))],
+    })
+    expect(goal(c)).toEqual([expect.closeTo(-0.9, 3), expect.closeTo(0.3, 3)])
+  })
+})
+
+describe('making way, more', () => {
+  const two = (a: number[], b: number[]) =>
+    walkers(
+      [
+        [a[0]!, a[1]!],
+        [a[2]!, a[3]!],
+      ],
+      [
+        [b[0]!, b[1]!],
+        [b[2]!, b[3]!],
+      ],
+    ) as [Pup, Pup]
+  const standingBy = (at: [number, number]) => {
+    const [a, b] = two([0, 0, 3, 0], [...at, ...at])
+    b.r.routine = 'none'
+    b.r.stuckT = 0
+    return [a, b] as const
+  }
+
+  it('of two stuck, the further from its place steps aside, whichever it is', () => {
+    const [a, b] = two([-0.7, 0, -0.4, 0], [-1, 0, 1, 0])
+    give([a, b])
+    expect([a.r.waitT, b.r.waitT]).toEqual([0, 4])
+  })
+
+  it('having stepped aside, it does not also push another about', () => {
+    const [a, b] = two([-1, 0, 1, 0], [-0.7, 0, -0.4, 0])
+    give([a, b], { free: [false, true] })
+    expect([a.r.waitT, a.r.blockedBy, b.r.asideT]).toEqual([4, null, 0])
+    const [c, d] = two([-1, 0, 1, 0], [-0.7, 0, -0.4, 0])
+    d.r.waitT = 2
+    give([c, d], { free: [false, true] })
+    expect([c.r.blockedBy, d.r.asideT]).toEqual([null, 0])
+  })
+
+  it('no longer walks round one it has stopped asking, whatever it was told before', () => {
+    const [a, b] = two([-1, 0, 1, 0], [-0.7, 0, -0.4, 0])
+    a.r.blockedBy = b.m
+    a.r.blockT = 0
+    a.r.stuckT = 0
+    give([a, b])
+    expect(a.r.blocker[0]).toEqual({ x: 0, z: 0, r: 0 })
+  })
+
+  it('asks the one at index 0 too', () => {
+    const [a, b] = standingBy([1.5, 0])
+    give([b, a], { free: [true, false] })
+    expect([a.r.blockedBy, b.m.goal]).toEqual([b.m, expect.anything()])
+    expect(b.r.blockedBy).toBeNull()
+  })
+
+  it('pressed against a free one not in its way, it asks that one off, not itself', () => {
+    const [a, b] = standingBy([0, 0.6])
+    give([a, b], { free: [true, true] })
+    expect([a.r.blockedBy, a.m.goal]).toEqual([b.m, null])
+    const [c, d] = standingBy([0, 0.6])
+    give([c, d], { free: [false, false] })
+    expect([c.r.blockedBy, d.m.goal]).toEqual([null, null])
+  })
+
+  it('backs off at once when the other cannot get away, asks first when it just can', () => {
+    const [a, b] = standingBy([1, 0])
+    give([a, b], { free: [false, true], clamp: () => [1, 0] })
+    expect([a.r.asked, a.r.backedOff, a.r.waitT]).toEqual([0, 1, 2])
+    const [c, d] = standingBy([1, 0])
+    give([c, d], { free: [false, true], clamp: (x, z) => (x < 0.5 ? [0.6, 0] : [x, z]) })
+    expect([c.r.asked, c.r.backedOff, c.r.waitT]).toEqual([1, 0, 0])
+  })
+})
+
+describe('backing off, turning its head the way that clears the other', () => {
+  const backs = (
+    heading: number,
+    clamp: (x: number, z: number) => [number, number],
+    other: [number, number] = [1.5, 0],
+    from: [number, number] = [0, 0],
+  ) => {
+    const [a, b] = walkers([from, other], [other, other]) as [Pup, Pup]
+    b.r.routine = 'none'
+    b.r.stuckT = 0
+    a.r.asked = 1
+    a.m.heading = heading
+    give([a, b], { free: [false, true], clamp })
+    return [a.m.goal!.x, a.m.goal!.z].map((v) => Math.round(v * 1000) / 1000 + 0)
+  }
+  const wall = (x: number, z: number): [number, number] => [Math.max(x, -0.3), z]
+
+  it('goes straight back unless that swings its head into the other', () => {
+    expect(backs(0, noEdge)).toEqual([-0.6, 0])
+    expect(backs(1, noEdge)).toEqual([-0.6, 0])
+    expect(backs(1.57, noEdge)).toEqual([-0.424, -0.424])
+    expect(backs(2.2, noEdge, [0.9, -0.9])).toEqual([-0.6, 0])
+    expect(backs(1.57, noEdge, [1.7, 0.3], [0.2, 0.3])).toEqual([-0.224, -0.124])
+    expect(backs(-1.57, noEdge, [-1.2, -0.3])).toEqual([0.514, -0.309])
+  })
+
+  it('turns off along the wall, to the side that swings its head clear', () => {
+    expect(backs(0, wall)).toEqual([0, -0.6])
+    expect(backs(0.5, wall)).toEqual([0, 0.6])
+  })
+
+  it('off in both directions at once, off the other way the other is walking', () => {
+    const [a, b] = walkers(
+      [
+        [-1, 0.4],
+        [1, 0],
+      ],
+      [
+        [-0.7, 0.1],
+        [-0.4, -0.2],
+      ],
+    ) as [Pup, Pup]
+    give([a, b], { spots: packedRoom })
+    expect([a.m.goal!.x, a.m.goal!.z].map((v) => Math.round(v * 1000) / 1000 + 0)).toEqual([
+      -0.576, -0.024,
+    ])
+    const [c, d] = walkers(
+      [
+        [-1, 0.4],
+        [1, 0],
+      ],
+      [
+        [-0.7, 0.1],
+        [-0.7, 0.1],
+      ],
+    ) as [Pup, Pup]
+    give([c, d], { spots: packedRoom })
+    expect([c.m.goal!.x, c.m.goal!.z].map((v) => Math.round(v * 1000) / 1000 + 0)).toEqual([
+      -1.424, 0.824,
+    ])
+    const [e, f] = walkers(
+      [
+        [-1, 0.4],
+        [1, 0],
+      ],
+      [
+        [-0.7, 0.1],
+        [-0.4, -0.2],
+      ],
+    ) as [Pup, Pup]
+    give([e, f], { spots: packedRoom, clamp: (x, z) => [Math.min(x, -0.9), z] })
+    expect([e.m.goal!.x, e.m.goal!.z].map((v) => Math.round(v * 1000) / 1000 + 0)).toEqual([
+      -1, -0.2,
+    ])
+  })
+
+  it('does not back off at all from a distance of a hair’s breadth', () => {
+    const [a, b] = walkers(
+      [
+        [-0.7 + 1e-6, 0],
+        [1, 0],
+      ],
+      [
+        [-0.7, 0],
+        [-0.7, 0],
+      ],
+    ) as [Pup, Pup]
+    give([a, b], { spots: packedRoom })
+    expect(a.m.goal).not.toBeNull()
+  })
+})
+
+describe('stepping aside for the other, to where there is room', () => {
+  const aside = (
+    bFrom: [number, number],
+    bTo: [number, number],
+    via: [number, number],
+    options: Parameters<typeof give>[1] = {},
+  ) => {
+    const [a, b] = walkers(
+      [
+        [-1, 0],
+        [1, 0],
+      ],
+      [bFrom, bTo],
+    ) as [Pup, Pup]
+    b.r.via.set(via[0], 0, via[1])
+    give([a, b], options)
+    return [a.m.goal!.x, a.m.goal!.z, a.r.backedOff].map((v) => Math.round(v * 1e4) / 1e4)
+  }
+  const bar = (x: number, z: number, r = 0.1) => ({
+    ...SPOTS.beds[0]!,
+    center: new THREE.Vector3(x, 0, z),
+    radius: r,
+    depth: r,
+  })
+  const farBar = bar(50, 50)
+  const room = (spots: Partial<Spots>): Spots => ({
+    ...SPOTS,
+    beds: [],
+    bowls: [],
+    scale: farBar,
+    ...spots,
+  })
+  const clear = [-1, 0.6, 0]
+  const round = [-0.7704, -0.5543, 0]
+
+  it('goes straight to the side, a step away, when there is nothing in the way', () => {
+    expect(aside([-0.7, 0], [-0.4, 0], [-0.4, 0])).toEqual(clear)
+    expect(aside([-0.7, 0.1], [-0.7, 0.1], [-0.7, 0.1])).toEqual(clear)
+  })
+
+  it('steps aside from wherever it stands, not only from the origin', () => {
+    const [a, b] = walkers(
+      [
+        [-1, 0.2],
+        [1, 0.2],
+      ],
+      [
+        [-0.7, 0.2],
+        [-0.4, 0.2],
+      ],
+    ) as [Pup, Pup]
+    give([a, b])
+    expect([a.m.goal!.x, a.m.goal!.z]).toEqual([expect.closeTo(-1, 5), expect.closeTo(0.8, 5)])
+  })
+
+  it('keeps clear of the way the other walks, by 0.5', () => {
+    expect(aside([-0.7, 0], [-0.4, 0], [-1, 0.6])).toEqual(round)
+    expect(aside([-0.9, 0.3], [-0.9, 0.3], [-0.9, 0.3])).toEqual([-0.4, 0, 0])
+    expect(aside([-0.7, 0.2], [0.3, 0.1], [-0.2, 0.6])).toEqual([-0.5757, -0.4243, 0])
+    expect(aside([-0.7, -0.2], [-0.2, 0.9], [-0.9, 0.3])).toEqual([-1.2296, -0.5543, 0])
+  })
+
+  it('keeps clear of the furniture, the scale too once it is out', () => {
+    expect(
+      aside([-0.7, 0], [-0.4, 0], [-0.4, 0], { spots: room({ bowls: [bar(-1, 0.6)] }) }),
+    ).toEqual(round)
+    expect(
+      aside([-0.7, 0], [-0.4, 0], [-0.4, 0], { spots: room({ beds: [bar(-1, 0.6)] }) }),
+    ).toEqual(round)
+    expect(
+      aside([-0.7, 0], [-0.4, 0], [-0.4, 0], { spots: room({ scale: bar(-1, 0.6) }) }),
+    ).toEqual(round)
+    const away = room({ scale: bar(-1, 0.6), scaleAway: true })
+    expect(aside([-0.7, 0], [-0.4, 0], [-0.4, 0], { spots: away })).toEqual(clear)
+  })
+
+  it('takes only a spot the play area lets it reach nearly all the way', () => {
+    const walls = (x: number, z: number): [number, number] => [
+      Math.max(x, -1.2),
+      Math.max(-0.5, Math.min(z, 0.5)),
+    ]
+    expect(aside([-0.7, 0], [-0.4, 0], [-0.4, 0], { clamp: walls })).toEqual([-0.7704, 0.5, 0])
+  })
+})
+
+describe('backing off, to the hair', () => {
+  const two = (a: number[], b: number[]) =>
+    walkers(
+      [
+        [a[0]!, a[1]!],
+        [a[2]!, a[3]!],
+      ],
+      [
+        [b[0]!, b[1]!],
+        [b[2]!, b[3]!],
+      ],
+    ) as [Pup, Pup]
+  const goal = (p: Pup) => (p.m.goal ? [p.m.goal.x, p.m.goal.z] : null)
+
+  it('goes along the other’s way when that is a hair longer than nothing, away from it otherwise', () => {
+    const [a, b] = two([-0.3, 0, 1, 0], [0, 0, 1e-6, 0])
+    give([a, b], { spots: packedRoom })
+    expect(goal(a)).toEqual([expect.closeTo(0.3, 5), expect.closeTo(0, 5)])
+    const [c, d] = two([1e-6, 0, 1, 0], [0, 0, 0, 0])
+    give([c, d], { spots: packedRoom })
+    expect(goal(c)).not.toBeNull()
+  })
+
+  it('takes the first way that gets it all but the whole step back, and no later one', () => {
+    const [a, b] = two([0, 0, 1, 0], [0.3, 0, 0.6, 0])
+    const short = (x: number, z: number): [number, number] =>
+      Math.abs(x - 0.6) < 1e-9 && Math.abs(z) < 1e-9 ? [0.6 - 0.05, 0] : [x, z]
+    give([a, b], { spots: packedRoom, clamp: short })
+    expect(goal(a)![0]).toBeCloseTo(0.55, 5)
+  })
+})
+
 describe('bedSlots', () => {
   it('puts each puppy in the middle of its own bed, left first, inside the play area', () => {
     const [one] = bedSlots(SPOTS)
@@ -3707,6 +5030,33 @@ describe('stepAside', () => {
     expect(Math.hypot(g.x - cx, g.z - cz)).toBeGreaterThanOrEqual(0.4)
     const [gx, gz] = clamp(g.x, g.z)
     expect(Math.hypot(gx - g.x, gz - g.z)).toBeLessThan(1e-9)
+  })
+
+  it('goes straight off from where the ball is, or along the way when it is right on it', () => {
+    const goal = (x: number, z: number, ball: [number, number]) => {
+      const m = createMotionState()
+      m.pos.set(x, 0, z)
+      stepAside(m, ball[0], ball[1], noEdge)
+      return [m.goal!.x, m.goal!.z].map((v) => Math.round(v * 1e6) / 1e6)
+    }
+    expect(goal(0, 0, [-0.3, -0.4])).toEqual([0.36, 0.48])
+    expect(goal(0, 0, [0, 0])).toEqual([0.6, 0])
+    expect(goal(-1e-6, 0, [0, 0])).toEqual([0.599999, 0])
+    expect(goal(0, 1e-6, [0, 0])).toEqual([0.6, 0.000001])
+  })
+
+  it('turns off to the first way that gets it 0.4 away, else to the one that gets it furthest', () => {
+    const goal = (clamp: (x: number, z: number) => [number, number]) => {
+      const m = createMotionState()
+      stepAside(m, -1, 0, clamp)
+      return [m.goal!.x, m.goal!.z].map((v) => Math.round(v * 1e6) / 1e6)
+    }
+    // Shut on the right: the next way, a sixth of a turn round
+    expect(goal((x, z) => [Math.min(x, 0), z])).toEqual([0, 0.519615])
+    // The way straight on gives exactly 0.4, which will do
+    expect(goal((x, z) => (x > 0.5 ? [0.4, 0] : [x, z]))).toEqual([0.4, 0])
+    // None gets it 0.4 away, all equally far: the first stays (and is clamped again as it goes)
+    expect(goal((x, z) => [x / 2, z / 2])).toEqual([0.15, 0])
   })
 
   it('stands a puppy up to walk off', () => {
