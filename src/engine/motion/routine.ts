@@ -998,6 +998,7 @@ function endGreeting(r: RoutineState, m: MotionState) {
 
 /** Whether `other` faces `m`, near enough head on to sniff noses. */
 const facesMe = (other: Readonly<Peer>, m: MotionState) =>
+  // Stryker disable next-line EqualityOperator: an angle is never exactly GREET_FACED
   Math.abs(angle(Math.atan2(m.pos.x - other.pos.x, m.pos.z - other.pos.z) - other.heading)) <
   GREET_FACED
 
@@ -1033,6 +1034,7 @@ const greeting: Step = (r, m, ctx, ev, dt) => {
   }
   faceOther(r, m, peer)
   r.sniffT += dt
+  // Stryker disable next-line EqualityOperator: `sniffT` is positive here, and its sine never exactly 0
   m.bowGoal = Math.sin(r.sniffT * 5) > 0 ? SNIFF_BOW * 0.5 : 0
   if (r.sniffT < GREET_TIME) return
   ev.greeted = true
@@ -1053,6 +1055,7 @@ const greeted: Step = (r, m, ctx, ev, dt) => {
   const near = Math.hypot(peer.pos.x - m.pos.x, peer.pos.z - m.pos.z) < GREET_GAP + GREET_NEAR
   const facing = Math.abs(angle(r.heading - m.heading)) < GREET_FACED
   if (near && facing && facesMe(peer, m)) r.sniffT = Math.max(0, r.sniffT) + dt
+  // Stryker disable next-line EqualityOperator: the sine is never exactly 0
   m.bowGoal = near && Math.sin(r.t * 5 + 1.5) > 0 ? SNIFF_BOW * 0.5 : 0
 }
 
@@ -1149,6 +1152,7 @@ const following: Step = (r, m, ctx, _ev, dt) => {
   }
   m.goal = null
   faceOther(r, m, peer)
+  // Stryker disable next-line EqualityOperator: the sine is never exactly 0.6
   m.bowGoal = Math.sin(r.t * 1.7) > 0.6 ? SNIFF_BOW : 0
 }
 
@@ -1261,7 +1265,8 @@ const splashing: Step = (r, m, ctx) => {
     return enter(r, 'none')
   }
   if (r.t < SPLASH_TIME) {
-    m.face = r.heading + STAMP_TURN * (Math.floor(r.t / STAMP) % 2 ? 1 : -1)
+    m.face = r.heading + (Math.floor(r.t / STAMP) % 2 ? STAMP_TURN : -STAMP_TURN)
+    // Stryker disable next-line EqualityOperator: the sine is never exactly 0.4
     m.bowGoal = Math.sin(r.t * 2.3) > 0.4 ? SNIFF_BOW : 0
     return
   }
@@ -1311,7 +1316,8 @@ const relieving: Step = (r, m, ctx, ev) => {
   enter(r, 'none')
   // A few steps on, as dogs do, and to the side of the screen away from what it did, which leaves
   // it in view (spots face the camera, so their facing gives the screen's sideways)
-  const away = m.heading + STEP_TURN * (Math.sin(m.heading - ctx.spots.garden.facing) > 0 ? 1 : -1)
+  const away =
+    m.heading + (Math.sin(m.heading - ctx.spots.garden.facing) > 0 ? STEP_TURN : -STEP_TURN)
   const [x, z] = ctx.clamp(
     m.pos.x + Math.sin(away) * STEP_AWAY,
     m.pos.z + Math.cos(away) * STEP_AWAY,
