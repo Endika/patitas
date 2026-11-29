@@ -79,9 +79,11 @@ import {
   inMud,
   inOval,
   startPlaces,
+  type Circle,
   type Spot,
   type Spots,
 } from '@/engine/room/furniture'
+import type { ClampTo } from '@/engine/room/apart'
 import { seeded } from '../seeded'
 import { meanOf, standIn } from '../puppy/standIn'
 
@@ -2140,6 +2142,222 @@ describe('approach', () => {
     }
     expect(there).toBe(true)
     expect(Math.hypot(p.m.pos.x - 0.5, p.m.pos.z - 0.2)).toBeLessThan(0.06)
+  })
+})
+
+describe('the way approach takes', () => {
+  const free = (x: number, z: number): [number, number] => [x, z]
+  type Options = {
+    pieces?: Circle[][]
+    clamp?: (x: number, z: number) => [number, number]
+    clampTo?: ClampTo
+    dt?: number
+    tweak?: (p: Pup) => void
+  }
+  /** One step of `approach` from the origin to `to`, round `pieces` on the way. */
+  const walkTo = (to: [number, number], { pieces = [], dt = 0, ...o }: Options = {}) => {
+    const p = pup(0, 0)
+    p.r.target.set(to[0], 0, to[1])
+    o.tweak?.(p)
+    const ctx: RoutineCtx = {
+      ...base,
+      clamp: o.clamp ?? free,
+      clampTo: o.clampTo,
+      now: at(12),
+      care: p.care,
+      spots: { ...SPOTS, walk: [[], [], [], pieces] },
+      place: 0,
+      bowl: 0,
+    }
+    const arrived = approach(p.r, p.m, ctx, SPOTS.mud, dt)
+    return { p, arrived, via: [p.r.via.x, p.r.via.z] }
+  }
+  const piece = (x: number, z: number, r: number): Circle => ({ x, z, r })
+  const ahead: [number, number] = [0, 4]
+
+  it.each([
+    ['on the shorter side of one a little to the right', [[piece(0.1, 2, 0.3)]], [-0.5, 2]],
+    ['on the shorter side of one a little to the left', [[piece(-0.1, 2, 0.3)]], [0.5, 2]],
+    ['on the right of one dead ahead', [[piece(0, 2, 0.3)]], [-0.6, 2]],
+    ['round one overlapping its start', [[piece(0.2, 0.3, 0.5)]], [-0.6, 0.3]],
+    ['straight past one too far off to the side', [[piece(1, 2, 0.3)]], ahead],
+    ['straight past one just clear of its width', [[piece(0.5, 2, 0.38)]], ahead],
+    ['straight past one level with the target', [[piece(0.5, 4, 0.4)]], ahead],
+    ['straight past one level with itself', [[piece(0.3, 0, 0.5)]], ahead],
+    [
+      'round a group on the side with less to pass',
+      [[piece(0.1, 2, 0.3), piece(-1, 1, 0.5)]],
+      [0.7, 2],
+    ],
+    [
+      'round a group by its farthest reach on the side it takes',
+      [[piece(0.1, 2, 0.3), piece(0, 3, 0.3)]],
+      [-0.6, 3],
+    ],
+    [
+      'round a group ignoring one right behind',
+      [[piece(0.1, 2, 0.3), piece(-1, -1, 0.5)]],
+      [-0.5, 2],
+    ],
+    [
+      'round a group ignoring one just behind',
+      [[piece(0.1, 2, 0.3), piece(-1, -0.5, 0.5)]],
+      [-0.5, 2],
+    ],
+    [
+      'by the first of two pieces equally far to the right',
+      [[piece(0.1, 1.5, 0.3), piece(0.1, 2.5, 0.3)]],
+      [-0.5, 1.5],
+    ],
+    [
+      'by the first of two pieces equally far to the left',
+      [[piece(-0.1, 1.5, 0.3), piece(-0.1, 2.5, 0.3)]],
+      [0.5, 1.5],
+    ],
+    ['round the nearer of two groups', [[piece(0.1, 3, 0.3)], [piece(0.1, 2, 0.3)]], [-0.5, 2]],
+    [
+      'round the first of two groups equally near',
+      [[piece(0.1, 2, 0.3)], [piece(0.2, 2, 0.3)]],
+      [-0.5, 2],
+    ],
+    [
+      'past a group that is not in the way, to the nearer one',
+      [[piece(1, 1, 0.3)], [piece(0.1, 2, 0.3)]],
+      [-0.5, 2],
+    ],
+  ] as const)('goes %s', (_name, pieces, via) => {
+    const { p, arrived } = walkTo(ahead, { pieces: pieces.map((g) => [...g]) })
+    expect(arrived).toBe(false)
+    expect(p.r.via.x).toBeCloseTo(via[0])
+    expect(p.r.via.z).toBeCloseTo(via[1])
+    expect(p.m.goal!.x).toBeCloseTo(via[0])
+    expect(p.m.goal!.z).toBeCloseTo(via[1])
+  })
+
+  it('walks in among pieces gathered round the place it is going to', () => {
+    expect(walkTo([2, 4], { pieces: [[piece(2, 3.5, 1)]] }).via).toEqual([2, 4])
+    expect(walkTo([2, 4], { pieces: [[piece(2, 3, 1)]] }).via).not.toEqual([2, 4])
+  })
+
+  it('walks straight when already there, keeping the piece it was walking round', () => {
+    const { via, p } = walkTo([0, 0], {
+      pieces: [[piece(0, 0.0000005, 0.0000001)]],
+      tweak: (q) => {
+        q.m.goal = new THREE.Vector3(1, 0, 1)
+        Object.assign(q.r.around, { x: 1, z: 2, side: 1 })
+      },
+    })
+    expect(via).toEqual([0, 0])
+    expect(p.r.around.x).toBe(1)
+    const tiny = walkTo([0.000001, 0], {
+      pieces: [[piece(0.0000005, 0, 0.0000001)]],
+      tweak: (q) => (q.m.goal = new THREE.Vector3(1, 0, 1)),
+    })
+    expect(tiny.via[1]).toBeCloseTo(0.3)
+  })
+
+  it('keeps the side it chose round a piece while it is the same one, and chooses again for another', () => {
+    const chosen = (x: number, z: number) =>
+      walkTo(ahead, {
+        pieces: [[piece(0.1, 2, 0.3)]],
+        tweak: (p) => Object.assign(p.r.around, { x, z, side: -1 }),
+      })
+    expect(chosen(0.1, 2).via[0]).toBeCloseTo(0.7)
+    expect(chosen(0.1, 9).via[0]).toBeCloseTo(-0.5)
+    expect(chosen(9, 2).via[0]).toBeCloseTo(-0.5)
+    expect(chosen(0.1, 2).p.r.around).toMatchObject({ x: 0.1, z: 2, side: -1 })
+    expect(chosen(0.1, 9).p.r.around).toMatchObject({ x: 0.1, z: 2, side: 1 })
+  })
+
+  it('forgets the piece once nothing is in its way', () => {
+    const { p } = walkTo(ahead, {
+      pieces: [[piece(1, 2, 0.3)]],
+      tweak: (q) => Object.assign(q.r.around, { x: 1, z: 2, side: 1 }),
+    })
+    expect(p.r.around.x).toBeNaN()
+    expect(p.r.around.z).toBeNaN()
+  })
+
+  it('walks round one that will not get out of its way, for as long as it is told to', () => {
+    const blocked = (blockT: number, dt: number) =>
+      walkTo(ahead, {
+        dt,
+        tweak: (p) => {
+          p.r.blocker = [piece(0.1, 2, 0.3)]
+          p.r.blockT = blockT
+        },
+      })
+    const round = blocked(1, 0.25)
+    expect(round.via[0]).toBeCloseTo(-0.5)
+    expect(round.p.r.blockT).toBeCloseTo(0.75)
+    expect(round.p.r.around.x).toBe(Infinity)
+    expect(blocked(0.25, 0.25).via).toEqual(ahead)
+    expect(blocked(0.1, 1).p.r.blockT).toBe(0)
+  })
+
+  const edge = (left: number, right: number) => (x: number, z: number) =>
+    [Math.min(right, Math.max(left, x)), z] as [number, number]
+  const inPlace =
+    (clamp: (x: number, z: number) => [number, number]): ClampTo =>
+    (p) => {
+      ;[p.x, p.z] = clamp(p.x, p.z)
+    }
+  const near = [[piece(0.1, 2, 0.3)]]
+
+  it.each([
+    ['clamp', (c: ReturnType<typeof edge>) => ({ clamp: c })],
+    ['clampTo', (c: ReturnType<typeof edge>) => ({ clamp: free, clampTo: inPlace(c) })],
+  ])('with %s, takes the other side when the edge leaves no way round on the first', (_n, how) => {
+    expect(walkTo(ahead, { pieces: near, ...how(edge(-0.3, 9)) }).via[0]).toBeCloseTo(0.7)
+    expect(walkTo(ahead, { pieces: near, ...how(edge(-0.38, 9)) }).via[0]).toBeCloseTo(-0.5)
+    expect(walkTo(ahead, { pieces: near, ...how(edge(-0.3, 0.58)) }).via[0]).toBeCloseTo(0.7)
+  })
+
+  it('goes straight on when hemmed in against the edge both ways', () => {
+    const { via } = walkTo(ahead, { pieces: near, clamp: edge(-0.3, 0.3) })
+    expect(via).toEqual(ahead)
+  })
+
+  it('waits for the one it made way for while that walks, and no longer once it has stopped', () => {
+    const waiting = (yieldTo: RoutineState | null, waitT = 1) =>
+      walkTo(ahead, {
+        dt: 0.25,
+        tweak: (p) => {
+          p.r.waitT = waitT
+          p.r.yieldTo = yieldTo
+          p.r.stuckT = 1
+          p.r.nearest = 3
+        },
+      })
+    const walker = createRoutineState()
+    walker.routine = 'toBowl'
+    const sitter = createRoutineState()
+    sitter.routine = 'eating'
+    const stays = waiting(walker)
+    expect([stays.arrived, stays.p.r.waitT, stays.p.m.goal]).toEqual([false, 0.75, null])
+    const goes = waiting(sitter)
+    expect([goes.p.r.waitT, goes.p.r.yieldTo]).toEqual([0, null])
+    expect(goes.p.m.goal).not.toBeNull()
+    expect(waiting(null).p.r.waitT).toBe(0.75)
+    // Not waiting at all: what it knows of the way carries on
+    expect(waiting(null, 0).p.r.stuckT).toBeCloseTo(1.25)
+  })
+
+  it('is there only within 6 cm, still, and counts getting 5 cm nearer as progress', () => {
+    expect(walkTo([0.06, 0]).arrived).toBe(true)
+    expect(walkTo([0.0601, 0]).arrived).toBe(false)
+    const stuck = (from: number) => walkTo([1, 0], { dt: 0.25, tweak: (p) => (p.r.nearest = from) })
+    expect([stuck(1.05).p.r.stuckT, stuck(1.0501).p.r.stuckT]).toEqual([0.25, 0])
+  })
+
+  it('sets a new goal only when the way has moved more than 2 cm from the last', () => {
+    const goalAt = (dx: number) =>
+      walkTo([1, 3], { tweak: (p) => (p.m.goal = new THREE.Vector3(1 + dx, 0, 3)) }).p.m.goal!.x
+    expect([goalAt(0.01), goalAt(0.03)]).toEqual([1.01, 1])
+    const exactly = walkTo([0, 3], { tweak: (p) => (p.m.goal = new THREE.Vector3(0.02, 0, 3)) })
+    expect(exactly.p.m.goal!.x).toBe(0.02)
+    const lengthways = walkTo([1, 3], { tweak: (p) => (p.m.goal = new THREE.Vector3(1, 0, 3.01)) })
+    expect(lengthways.p.m.goal!.z).toBe(3.01)
   })
 })
 

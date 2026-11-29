@@ -755,7 +755,9 @@ function spanOf(
 
 /** Writes into `out` the point just past the spanned group's `side` (+1 the way `lateral` grows). */
 function pass(out: Vec3, from: Vec3, fx: number, fz: number, side: number): Vec3 {
+  // Stryker disable next-line EqualityOperator: `side` is always +1 or -1, never 0
   const off = side > 0 ? span.plus + DETOUR : -(span.minus + DETOUR),
+    // Stryker disable next-line EqualityOperator: `side` is always +1 or -1, never 0
     t = side > 0 ? span.plusT : span.minusT
   return out.set(from.x + fx * t - fz * off, 0, from.z + fz * t + fx * off)
 }
@@ -799,7 +801,7 @@ function detour(
     const group = g < groups.length ? groups[g]! : blocker
     if (!group) continue
     spanOf(group, from, to, fx, fz, len)
-    if (span.near >= bestT || span.near === Infinity) continue
+    if (span.near >= bestT) continue
     // The one in its way moves: it is known by being that, not by where it stands
     const key = group === blocker ? MOVING_KEY : group[0]!
     if (around.x !== key.x || around.z !== key.z) {
@@ -864,6 +866,7 @@ export function approach(
 }
 
 /** How `approach` walks there, kept rather than built each time the way bends. */
+// Stryker disable next-line ArrayDeclaration,ArrowFunction: `approach` sets the clamp before every use
 const walk: GoToOpts = { happy: 0, energy: 0, gait: 'walk', clamp: (x, z) => [x, z] }
 
 type Step = (
