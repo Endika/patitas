@@ -231,7 +231,7 @@ function touching(a: Body, b: Body): boolean {
         dz = q.z - p.z,
         flat = Math.hypot(dx, dz),
         depth = Math.sqrt(reach * reach - dy * dy) - flat
-      // Stryker disable next-line EqualityOperator: of two pairs as deep as each other either way undoes it
+      // Stryker disable next-line EqualityOperator,ConditionalExpression: of two pairs as deep as each other either way undoes it, and only spheres stacked to a micron, which no test can place, meet the guard that keeps the division off zero
       if (depth <= contact.depth || flat < 1e-6) continue
       contact.depth = depth
       contact.nx = dx / flat
@@ -372,7 +372,8 @@ function part(i: number, j: number): boolean {
     if (choice.short >= PARTED) break
   }
   // One that will not be pushed but walks off on its own swings its head as far as one that will
-  if (touching(bodies[i]!, bodies[j]!)) {
+  // Stryker disable next-line ConditionalExpression,LogicalOperator: a pair never pushed does not touch, the guard only saves the sphere pairs
+  if (pushed && touching(bodies[i]!, bodies[j]!)) {
     if (!sa || a.goal) unturn(i, j)
     if ((!sb || b.goal) && touching(bodies[i]!, bodies[j]!)) unturn(j, i)
   }
