@@ -1,4 +1,4 @@
-import { hintText, HINTS } from '@/presentation/hints'
+import { hintText } from '@/presentation/hints'
 
 describe('hintText', () => {
   it('names the puppy that is asleep', () => {
@@ -6,6 +6,6 @@ describe('hintText', () => {
   })
 
   it('reads the other hints as they are', () => {
-    expect(hintText('chase', 'Kuma')).toBe(HINTS.chase)
+    expect(hintText('chase', 'Kuma')).toBe('¡Allá va!')
   })
 })

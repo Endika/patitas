@@ -1,4 +1,4 @@
-import { needsBeat } from '@/presentation/needsBeat'
+import { NEEDS_EVERY, needsBeat } from '@/presentation/needsBeat'
 import type { CareMode } from '@/presentation/roomStage'
 import { needs } from './fakeStage'
 
@@ -37,5 +37,21 @@ describe('needsBeat', () => {
     const b: Pup = { id: 'b', hunger: 0, mode: null }
     expect(step([a, b], 1 / 60).map((n) => n.id)).toEqual(['a', 'b'])
     expect(step([b], 1 / 60).map((n) => n.id)).toEqual(['b'])
+  })
+
+  it('tells at once a mode that changes in only one of several puppies', () => {
+    const step = beat()
+    const a: Pup = { id: 'a', hunger: 0, mode: null }
+    const b: Pup = { id: 'b', hunger: 0, mode: null }
+    step([a, b], 1 / 60)
+    b.mode = 'bath'
+    expect(step([a, b], 1 / 60)[1]!.mode).toBe('bath')
+  })
+
+  it('tells again once NEEDS_EVERY seconds have gone by', () => {
+    const step = beat()
+    const a: Pup = { id: 'a', hunger: 0, mode: null }
+    const first = step([a], 0)
+    expect(step([a], NEEDS_EVERY)).not.toBe(first)
   })
 })
