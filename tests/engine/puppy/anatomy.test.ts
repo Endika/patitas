@@ -18,3 +18,14 @@ describe('anatomy gaze', () => {
     expect(look[2]).toBeCloseTo(hZ + 0.1)
   })
 })
+
+describe('anatomy eyes', () => {
+  it.each(Object.values(BREEDS))('sets the two $id eyes mirrored on the head', (breed) => {
+    const { eyes, hY } = anatomy(breed)
+    expect(eyes).toHaveLength(2)
+    const [[x, y, z], left] = eyes as [[number, number, number], unknown]
+    expect(x).toBeGreaterThan(0)
+    expect(left).toEqual([-x, y, z])
+    expect(y).toBeGreaterThan(hY)
+  })
+})

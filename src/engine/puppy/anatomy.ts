@@ -192,6 +192,7 @@ export function anatomy(breed: Breed): Anatomy {
     axis: along.normalize().toArray() as Tuple3,
     r: 0.13 + COLLAR_AT * (0.12 - 0.13),
   }
+  // Stryker disable next-line ArrayDeclaration: an Euler of missing angles is no turn either
   E([0, hY, hZ], rH, [0, 0, 0], { b: 'head', tag: 'head', k: 0.05 })
   for (const s of [1, -1])
     S([s * 0.075 * hd, hY - 0.06 * hd, hZ + 0.06 * hd], 0.095 * hd, {
