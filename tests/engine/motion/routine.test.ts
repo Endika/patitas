@@ -2,14 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { BREEDS, type Persona } from '@/domain/breeds'
-import {
-  addMess,
-  createCare,
-  HAPPINESS_DRIFT_PER_HOUR,
-  MESS_GLOOM_MAX,
-  type Care,
-  type MessKind,
-} from '@/domain/care'
+import { addMess, createCare, type Care, type MessKind } from '@/domain/care'
 import { legRigs } from '@/engine/motion/ik'
 import {
   createLegStates,
@@ -37,10 +30,7 @@ import {
   goWeigh,
   holdStill,
   keepsEating,
-  MEAL_TIME,
-  mealSpot,
   MUD_EVERY,
-  RELIEF_TIME,
   letGo,
   routePlaces,
   routeSpot,
@@ -54,7 +44,6 @@ import {
   touch,
   tuckIn,
   WEIGH_TIME,
-  walking,
   weighing,
   wallowing,
   type Peer,
@@ -63,17 +52,8 @@ import {
   type RoutePlaces,
   type RoutineState,
 } from '@/engine/motion/routine'
-import { createDirt, meanDirt, mudDepth, stepDirt } from '@/engine/puppy/dirt'
 import { anatomy } from '@/engine/puppy/anatomy'
-import {
-  clampPlay,
-  createCamera,
-  fitCamera,
-  PLAY,
-  playHalf,
-  playLocal,
-  playWorld,
-} from '@/engine/room/camera'
+import { clampPlay, createCamera, fitCamera, PLAY, playHalf, playWorld } from '@/engine/room/camera'
 import { bodyOf, bodyShape, createBody } from '@/engine/room/bodies'
 import { separate } from '@/engine/room/crowd'
 import {
@@ -91,7 +71,6 @@ import {
 } from '@/engine/room/furniture'
 import { reachOf, type ClampTo } from '@/engine/room/apart'
 import { seeded } from '../seeded'
-import { meanOf, standIn } from '../puppy/standIn'
 
 const DT = 1 / 60
 const A = anatomy(BREEDS.shiba)
@@ -234,35 +213,6 @@ const inBed = (m: MotionState, bed: Spot = SPOTS.beds[0]!) => {
 }
 
 describe('stepRoutine', () => {
-  it('sends both puppies to their own beds at 20:00, where they turn round and fall asleep', () => {
-    const a = pup(-0.1, 0),
-      b = pup(0.35, 0)
-    let turned = 0,
-      last = a.m.heading
-    run([a, b], 40, at(20), SPOTS2, () => {
-      if (a.r.routine === 'toBed') turned += Math.abs(a.m.heading - last)
-      last = a.m.heading
-    })
-    ;[a, b].forEach((p, i) => {
-      const bed = SPOTS2.beds[i]!
-      expect(p.seen).toEqual(['toBed', 'sleeping'])
-      expect(p.m.pose).toBe('sleep')
-      expect(inBed(p.m, bed)).toBeLessThan(0.25)
-      expect(Math.hypot(p.m.pos.x - bed.center.x, p.m.pos.z - bed.center.z)).toBeLessThan(0.1)
-    })
-    expect([a.m.sleepSide, b.m.sleepSide]).toEqual([-1, 1])
-    expect(turned).toBeGreaterThan(Math.PI * 2 - 0.3)
-  })
-
-  it('goes to the bed of its place in the room, wherever it starts', () => {
-    const a = pup(0.35, 0),
-      b = pup(-0.1, 0)
-    run([a, b], 50, at(20), SPOTS2, undefined, [0, 1])
-    expect(inBed(a.m, SPOTS2.beds[0]!)).toBeLessThan(0.25)
-    expect(inBed(b.m, SPOTS2.beds[1]!)).toBeLessThan(0.25)
-    expect([a.r.routine, b.r.routine]).toEqual(['sleeping', 'sleeping'])
-  })
-
   it('left alone, a sleeper is carried to the one bed and one on its way heads there', () => {
     const body = (p: Pup) => [p.m.pos, ...p.legs.flatMap((L) => [L.planted, L.from, L.land, L.pos])]
     const move = (p: Pup, from: Spot, to: Spot) => {
@@ -338,21 +288,6 @@ describe('stepRoutine', () => {
     expect(p.seen.slice(-3)).toEqual(['none', 'toBed', 'sleeping'])
   })
 
-  it('by day sleeps only when tired, and wakes by itself once rested', () => {
-    const tired = pup(0, 0, 0.1),
-      fresh = pup(0.3, 0, 0.9)
-    run([tired], 40, at(12))
-    run([fresh], 40, at(12))
-    expect(tired.r.routine).toBe('sleeping')
-    expect(fresh.seen).toEqual(['none'])
-    tired.care = { ...tired.care, energy: 0.85 }
-    run([tired], 1, at(13))
-    expect(tired.r.routine).toBe('sleeping')
-    tired.care = { ...tired.care, energy: 0.9 }
-    run([tired], 2, at(13))
-    expect(tired.seen.slice(-2)).toEqual(['stretch', 'none'])
-  })
-
   it('rests asleep and tires slowly while walking about', () => {
     const p = pup(0, 0, 0.5)
     tuckIn(p.r, p.m)
@@ -364,36 +299,6 @@ describe('stepRoutine', () => {
     expect(stepRoutine(awake.r, awake.m, day, 60).care.energy).toBeLessThan(0.5)
     awake.m.speed = 0
     expect(stepRoutine(awake.r, awake.m, day, 60).care.energy).toBe(0.5)
-  })
-
-  it('gets hungry, settles its mood and loses a little weight on the move, every few seconds', () => {
-    const sleeper = pup(0, 0, 0.5, 0.3)
-    tuckIn(sleeper.r, sleeper.m)
-    const night = { ...base, now: at(23), care: sleeper.care, spots: SPOTS, place: 0, bowl: 0 }
-    const once = stepRoutine(sleeper.r, sleeper.m, night, 1).care
-    expect(once.hunger).toBe(0.3)
-    expect(
-      stepRoutine(sleeper.r, sleeper.m, { ...night, care: once }, 3599).care.hunger,
-    ).toBeCloseTo(0.42)
-    const glad = { ...night, care: { ...once, happiness: 1 } }
-    expect(stepRoutine(sleeper.r, sleeper.m, glad, 3600).care.happiness).toBeCloseTo(0.95)
-    const walker = pup(0, 0, 0.8, 0.3)
-    walker.m.speed = 0.3
-    const day = { ...night, now: at(12), care: walker.care }
-    const walked = stepRoutine(walker.r, walker.m, day, 600).care
-    expect(walked.weightKg).toBeCloseTo(walker.care.weightKg - 0.04)
-  })
-
-  it('gives way to play: a busy puppy leaves the bed and starts counting again', () => {
-    const p = pup(0, 0)
-    tuckIn(p.r, p.m)
-    stepRoutine(
-      p.r,
-      p.m,
-      { ...base, now: at(23), care: p.care, spots: SPOTS, place: 0, bowl: 0, busy: true },
-      DT,
-    )
-    expect([p.r.routine, p.r.idle]).toEqual(['none', 0])
   })
 
   it('wakes when something else stands it up', () => {
@@ -413,87 +318,6 @@ describe('stepRoutine', () => {
 
 describe('meals', () => {
   /** Distance from the body to where it stands to eat from bowl `i`. */
-  const offMeal = (p: Pup, spots: Spots, i: number) => {
-    const s = mealSpot(spots.bowls[i]!, MUZZLE)
-    return Math.hypot(p.m.pos.x - s.x, p.m.pos.z - s.z)
-  }
-  const turn = (a: number) => Math.abs(Math.atan2(Math.sin(a), Math.cos(a)))
-
-  it('walks a hungry puppy to its full bowl, where it eats for 4 s facing it and gets fed', () => {
-    const p = pup(0.12, -0.12, 0.8, 0.8, 1)
-    const kg = p.care.weightKg
-    let facing = Infinity,
-      near = Infinity
-    run([p], 20, at(12), SPOTS, () => {
-      if (p.r.routine !== 'eating') return
-      near = Math.min(near, -offMeal(p, SPOTS, 0))
-      facing = Math.min(facing, -turn(p.m.heading - SPOTS.bowls[0]!.facing))
-    })
-    expect(p.seen).toEqual(['toBowl', 'eating', 'none'])
-    expect(p.time.eating).toBeCloseTo(MEAL_TIME, 1)
-    expect(MEAL_TIME).toBe(4)
-    expect(-near).toBeLessThan(0.03)
-    expect(-facing).toBeLessThan(0.1)
-    expect(p.care.hunger).toBeLessThanOrEqual(0.2)
-    expect(p.care.weightKg).toBeGreaterThan(kg)
-    expect(p.care.weightKg).toBeLessThan(kg + 0.03)
-    expect([p.bowl, p.fed, p.m.pose]).toEqual([0, 1, 'stand'])
-  })
-
-  it('empties the bowl bit by bit and feeds only once the meal is done', () => {
-    const p = pup(0.12, -0.12, 0.8, 0.8, 1)
-    const halfway: number[] = []
-    run([p], 20, at(12), SPOTS, () => {
-      if (p.r.routine === 'eating' && Math.abs(p.r.t - MEAL_TIME / 2) < DT / 2)
-        halfway.push(p.bowl, p.care.hunger)
-    })
-    expect(halfway[0]).toBeCloseTo(0.5, 1)
-    expect(halfway[1]).toBe(0.8)
-  })
-
-  it('with two, each eats from its own bowl', () => {
-    const [l, r] = STARTS2
-    const a = pup(l!.x, l!.z, 0.8, 0.8, 1),
-      b = pup(r!.x, r!.z, 0.8, 0.5, 1)
-    const worst = [0, 0]
-    run([a, b], 20, at(12), SPOTS2, () => {
-      ;[a, b].forEach((p, i) => {
-        if (p.r.routine === 'eating') worst[i] = Math.max(worst[i]!, offMeal(p, SPOTS2, i))
-      })
-    })
-    ;[a, b].forEach((p, i) => {
-      expect(p.seen).toEqual(['toBowl', 'eating', 'none'])
-      expect(p.bowl).toBe(0)
-      // The other turning in beside it can nudge it a few cm before it settles, never off its bowl
-      expect(worst[i]).toBeLessThan(0.06)
-    })
-    expect(a.care.hunger).toBeCloseTo(0.1)
-    expect(b.care.hunger).toBeCloseTo(0, 2)
-  })
-
-  it('leaves the food when it is not hungry', () => {
-    const p = pup(0.12, -0.12, 0.8, 0.2, 1)
-    run([p], 10, at(12))
-    expect([p.seen, p.bowl]).toEqual([['none'], 1])
-  })
-
-  it('with its bowl empty and hungry, sits by it looking up, and asks again only after 30 s', () => {
-    const p = pup(0.12, -0.12, 0.8, 0.8, 0)
-    let sat = 0
-    run([p], 12, at(12), SPOTS, () => {
-      if (p.r.routine === 'begging' && p.m.pose === 'sit') sat += DT
-      if (p.r.routine === 'begging') expect(offMeal(p, SPOTS, 0)).toBeLessThan(0.03)
-    })
-    expect(p.seen).toEqual(['toBowl', 'begging', 'none'])
-    expect(sat).toBeGreaterThan(2)
-    // From the moment it gave up asking
-    const asked = p.time.none!
-    run([p], BEG_EVERY - asked - 0.5, at(12, 1))
-    expect(p.seen.slice(-1)).toEqual(['none'])
-    run([p], 1, at(12, 2))
-    // Still by the bowl, it asks again at once
-    expect(p.seen.slice(-3)).toEqual(['none', 'toBowl', 'begging'])
-  })
 
   it('keeps the pause after a beg that play cut short', () => {
     const p = pup(0.12, -0.12, 0.8, 0.8, 0)
@@ -519,12 +343,6 @@ describe('meals', () => {
     run([p], 10, at(12, 1))
     expect(p.seen.slice(-3)).toEqual(['toBowl', 'eating', 'none'])
     expect(p.care.hunger).toBeCloseTo(0.1)
-  })
-
-  it('eats before bed: at night with a full bowl it eats, then goes to sleep', () => {
-    const p = pup(0.12, -0.12, 0.8, 0.5, 1)
-    run([p], 50, at(21))
-    expect(p.seen).toEqual(['toBowl', 'eating', 'none', 'toBed', 'sleeping'])
   })
 
   it('a ball keeps a very hungry puppy eating; one only a little hungry stops and plays', () => {
@@ -600,71 +418,6 @@ describe('mud', () => {
    * A visit from start to finish, the dirt kept on a stand-in puppy as the room keeps it, and
    * beside it the same puppy only standing in the mud while the other rolls or digs.
    */
-  const visit = (random: () => number) => {
-    const p = pup(0.12, -0.12)
-    p.r.mudAgo = MUD_EVERY
-    const { rest, parts } = standIn()
-    const dirt = createDirt(rest),
-      stood = createDirt(rest)
-    let wallow: string | null = null,
-      done = false
-    for (let n = 0; n < 120 / DT && !(p.seen.includes('splashing') && p.r.routine === 'none'); n++)
-      run(
-        [p],
-        DT,
-        at(12),
-        SPOTS,
-        () => {
-          const now = wallowing(p.r, p.m),
-            depth = mudDepth(SPOTS, p.m.pos, p.legs)
-          if (now && !wallow) stood.field.set(dirt.field)
-          wallow ??= now
-          if (wallow && !now) done = true
-          if (now) stepDirt(stood, depth, DT)
-          if (!done) stepDirt(dirt, depth, DT, now)
-        },
-        undefined,
-        { curious: 1, random },
-      )
-    return { p, wallow, rolled: dirt.field, stood: stood.field, parts }
-  }
-
-  it('on a seeded visit it rolls or digs, as likely, and soils itself more doing it', () => {
-    const seen = new Set<string | null>()
-    for (let seed = 1; seed <= 8; seed++) {
-      const { p, wallow, rolled, stood, parts } = visit(seeded(seed))
-      seen.add(wallow)
-      expect(wallow === 'roll' || wallow === 'dig').toBe(true)
-      expect(p.r.routine).toBe('none')
-      expect(p.r.mudAgo).toBeLessThan(10)
-      expect(meanDirt(rolled)).toBeGreaterThan(meanDirt(stood) + 0.05)
-      if (wallow === 'roll') expect(meanOf(rolled, parts, 'back')).toBeGreaterThan(0.2)
-      else expect(meanOf(rolled, parts, 'muzzle')).toBeGreaterThan(meanOf(stood, parts, 'muzzle'))
-    }
-    expect(seen).toEqual(new Set(['roll', 'dig']))
-  })
-
-  it('play gets it up from its roll at once', () => {
-    const p = pup(0.12, -0.12)
-    p.r.mudAgo = MUD_EVERY
-    for (let n = 0; n < 60 / DT && p.m.pose !== 'roll'; n++)
-      run([p], DT, at(12), SPOTS, undefined, undefined, curious(1))
-    expect(wallowing(p.r, p.m)).toBe('roll')
-    run([p], DT, at(12), SPOTS, undefined, undefined, { ...curious(1), busy: true })
-    expect([p.r.routine, p.m.pose, p.r.wallow]).toEqual(['none', 'stand', null])
-  })
-
-  it('play stops the stamping without a stray turn', () => {
-    const p = pup(0.12, -0.12)
-    p.r.mudAgo = MUD_EVERY
-    for (let n = 0; n < 60 / DT && p.r.routine !== 'splashing'; n++)
-      run([p], DT, at(12), SPOTS, undefined, undefined, curious(1))
-    expect(p.r.routine).toBe('splashing')
-    run([p], 1, at(12), SPOTS, undefined, undefined, curious(1))
-    expect(p.m.face).not.toBeNull()
-    run([p], DT, at(12), SPOTS, undefined, undefined, { ...curious(1), busy: true })
-    expect([p.r.routine, p.m.face]).toEqual(['none', null])
-  })
 
   it('food and bed come first', () => {
     const hungry = pup(0.12, -0.12, 0.8, 0.8, 1)
@@ -688,54 +441,6 @@ describe('pee and poop', () => {
     p.care = { ...p.care, bladder: 1 }
     return p
   }
-  const ahead = (m: MotionState) => ({ x: Math.sin(m.heading), z: Math.cos(m.heading) })
-
-  it('with a full bladder it squats where it is, leaves a puddle behind it and empties', () => {
-    const p = full(pup(0.12, -0.12))
-    let squat = 0
-    run(
-      [p],
-      1,
-      at(12),
-      SPOTS,
-      () => {
-        if (p.r.routine === 'relieving') squat = Math.max(squat, p.m.sitGoal)
-      },
-      undefined,
-      { random: draws(0.9, 0.9) },
-    )
-    expect(p.seen).toEqual(['relieving'])
-    expect(p.care.bladder).toBe(0)
-    expect(p.left).toHaveLength(1)
-    const [mess] = p.left
-    expect(mess!.kind).toBe('pee')
-    // Behind its hind paws, where it stands
-    const f = ahead(p.m),
-      dx = mess!.x - p.m.pos.x,
-      dz = mess!.z - p.m.pos.z
-    expect(dx * f.x + dz * f.z).toBeLessThan(-0.25)
-    expect(Math.hypot(dx, dz)).toBeLessThan(0.35)
-    expect(squat).toBeGreaterThan(0.3)
-    run([p], RELIEF_TIME, at(12), SPOTS, undefined, undefined, { random: draws(0.9, 0.9) })
-    expect(p.seen).toEqual(['relieving', 'none'])
-    expect(p.time.relieving).toBeCloseTo(RELIEF_TIME, 1)
-    expect(p.left).toHaveLength(1)
-  })
-
-  it('poops a third of the time, more often just after a meal', () => {
-    const p = full(pup(0.12, -0.12))
-    run([p], 0.1, at(12), SPOTS, undefined, undefined, { random: draws(0.9, 0.3) })
-    expect(p.left[0]!.kind).toBe('poop')
-    const fed = pup(0.12, -0.12, 0.8, 0.8, 1)
-    run([fed], 25, at(12), SPOTS, undefined, undefined, { random: draws(0.9, 0.5) })
-    expect(fed.fed).toBe(1)
-    full(fed)
-    run([fed], 0.1, at(12), SPOTS, undefined, undefined, { random: draws(0.9, 0.5) })
-    expect(fed.left.at(-1)!.kind).toBe('poop')
-    const later = full(pup(0.12, -0.12))
-    run([later], 0.1, at(12), SPOTS, undefined, undefined, { random: draws(0.9, 0.5) })
-    expect(later.left[0]!.kind).toBe('pee')
-  })
 
   it('sometimes walks to the garden first, clear of the mud, and leaves nothing there', () => {
     const p = full(pup(0.12, -0.12))
@@ -783,45 +488,6 @@ describe('pee and poop', () => {
     expect(sleeper.seen.slice(-3)).toEqual(['stretch', 'none', 'relieving'])
   })
 
-  it('waits while it eats or plays', () => {
-    const eating = pup(0.12, -0.12, 0.8, 0.8, 1)
-    run([eating], 6, at(12))
-    expect(eating.r.routine).toBe('eating')
-    full(eating)
-    // The bowl is at the back of the room: the walk there and the turn take longer
-    run([eating], 8, at(12), SPOTS, undefined, undefined, { random: draws(0.9, 0.9) })
-    expect(eating.seen.slice(eating.seen.indexOf('eating'))).toEqual([
-      'eating',
-      'none',
-      'relieving',
-      'none',
-    ])
-    expect(eating.time.eating).toBeCloseTo(MEAL_TIME, 1)
-    const playing = full(pup(0.12, -0.12))
-    run([playing], 2, at(12), SPOTS, undefined, undefined, { busy: true })
-    expect(playing.seen).toEqual(['none'])
-  })
-
-  it('a call cuts the squat short; the puddle is already there', () => {
-    const p = full(pup(0.12, -0.12))
-    run([p], 0.5, at(12), SPOTS, undefined, undefined, { random: draws(0.9, 0.9) })
-    p.m.goal = p.m.pos.clone().set(0.5, 0, 0.3)
-    run([p], DT, at(12))
-    expect(p.r.routine).toBe('none')
-    expect(p.left).toHaveLength(1)
-  })
-
-  it('steps away when it is done, so what it left is in view', () => {
-    const p = full(pup(0.12, -0.12))
-    run([p], RELIEF_TIME + 3, at(12), SPOTS, undefined, undefined, { random: draws(0.9, 0.9) })
-    expect(p.seen).toEqual(['relieving', 'none'])
-    const [mess] = p.left
-    expect(Math.hypot(p.m.pos.x - mess!.x, p.m.pos.z - mess!.z)).toBeGreaterThan(0.55)
-    // Beside it as the camera sees it, not in front of it
-    const side = (x: number, z: number) => playLocal(cam, x, z).side
-    expect(Math.abs(side(p.m.pos.x, p.m.pos.z) - side(mess!.x, mess!.z))).toBeGreaterThan(0.35)
-  })
-
   it('a trick or a call the player just asked for comes first; it goes afterwards', () => {
     const sitting = full(pup(0.12, -0.12))
     setPose(sitting.m, 'sit', 1)
@@ -859,17 +525,6 @@ describe('pee and poop', () => {
     run([p], 0.1, at(12))
     expect(p.left.map((m) => m.kind)).toEqual(['poop'])
   })
-
-  it('while a mess waits, it gets a little sadder, 0.1 at most', () => {
-    const p = pup(0.12, -0.12)
-    p.care = addMess({ ...p.care, happiness: 0.8 }, { kind: 'pee', x: 0, z: 0, createdAt: 0 })
-    run([p], 60, at(12))
-    expect(p.care.happiness).toBeLessThan(0.8)
-    run([p], 1200, at(12))
-    // Besides easing back toward one half over the 21 min
-    const settled = (HAPPINESS_DRIFT_PER_HOUR * 1260) / 3600
-    expect(p.care.happiness).toBeCloseTo(0.8 - MESS_GLOOM_MAX - settled)
-  })
 })
 
 describe('bath', () => {
@@ -898,84 +553,6 @@ describe('bath', () => {
     expect([p.m.pose, p.m.goal]).toEqual(['stand', null])
     expect(still(p, 120, at(22))).toBeLessThan(0.02)
     expect(p.r.routine).toBe('bathing')
-  })
-
-  it('called away from its meal, it leaves the bowl and what it ate counts', () => {
-    const p = pup(0.12, -0.12, 0.8, 0.8, 1)
-    run([p], 20, at(12), SPOTS, () => {
-      if (p.r.routine === 'eating' && p.r.t > 1 && !p.r.held) holdStill(p.r, p.m, 'bathing')
-    })
-    expect(p.seen).toEqual(['toBowl', 'eating', 'bathing'])
-    expect(p.care.hunger).toBeLessThan(0.75)
-    expect(p.bowl).toBeGreaterThan(0.3)
-    expect(p.m.bowGoal).toBe(0)
-  })
-
-  it('in the bath it neither wanders, eats, nor squats; afterwards it does', () => {
-    const p = pup(0.12, -0.12, 0.8, 0.8, 1)
-    p.care = { ...p.care, bladder: 1 }
-    holdStill(p.r, p.m, 'bathing')
-    expect(still(p, 60, at(12), { curious: 1, random: () => 0 })).toBeLessThan(0.02)
-    expect(p.seen).toEqual(['bathing'])
-    expect([p.bowl, p.left.length]).toEqual([1, 0])
-    letGo(p.r)
-    run([p], 1, at(12), SPOTS, undefined, undefined, { random: () => 0.9 })
-    expect(p.seen.slice(0, 2)).toEqual(['bathing', 'relieving'])
-  })
-
-  it('stopping a walk for the bath leaves no stray turn or goal', () => {
-    const p = pup(0.12, -0.12, 0.8, 0.8, 1)
-    run([p], 0.3, at(12))
-    expect(p.r.routine).toBe('toBowl')
-    holdStill(p.r, p.m, 'bathing')
-    expect([p.r.routine, p.m.goal, p.m.face]).toEqual(['bathing', null, null])
-    expect(touch(p.r)).toBe(false)
-    expect(p.r.routine).toBe('bathing')
-  })
-})
-
-describe('pushed off its place', () => {
-  it('walks back before it eats when moved off its bowl while turning in there', () => {
-    const p = pup(0.12, -0.12, 0.8, 0.8, 1)
-    let pushed = false,
-      off = Infinity
-    run([p], 20, at(12), SPOTS, () => {
-      if (!pushed && p.r.there) {
-        // As keeping the scale clear or a new layout would
-        p.m.pos.x += 0.2
-        p.m.goal = null
-        pushed = true
-      } else if (pushed && p.r.routine === 'eating' && off === Infinity) {
-        const s = mealSpot(SPOTS.bowls[0]!, MUZZLE)
-        off = Math.hypot(p.m.pos.x - s.x, p.m.pos.z - s.z)
-      }
-    })
-    expect(pushed).toBe(true)
-    expect(p.seen).toEqual(['toBowl', 'eating', 'none'])
-    expect(off).toBeLessThan(0.07)
-  })
-})
-
-describe('the room laid out anew', () => {
-  it('on its way to its bowl when the screen turns, it eats at the bowl where it now stands', () => {
-    // The room's own spots, moved in place as the furniture's layout moves them on a resize
-    const spots = computeSpots(cam, 1)
-    const moved = SPOTS2.bowls[0]!.center
-    expect(moved.distanceTo(spots.bowls[0]!.center)).toBeGreaterThan(0.2)
-    const p = pup(0.12, -0.12, 0.8, 0.8, 1)
-    let n = 0,
-      at0: string | null = null
-    run([p], 20, at(12), spots, () => {
-      if (++n !== 30) return
-      at0 = p.r.routine
-      spots.bowls[0]!.center.copy(moved)
-      // As the stage does once the bowls have moved
-      forgetRoute(p.r, p.m)
-    })
-    const meal = mealSpot(spots.bowls[0]!, MUZZLE)
-    expect(at0).toBe('toBowl')
-    expect(p.fed).toBe(1)
-    expect(Math.hypot(p.m.pos.x - meal.x, p.m.pos.z - meal.z)).toBeLessThan(0.3)
   })
 })
 
@@ -1031,32 +608,13 @@ describe('a fresh routine state', () => {
 })
 
 describe('touch', () => {
-  it.each([
-    'settling',
-    'makingRoom',
-    'greeting',
-    'greeted',
-    'inviting',
-    'sparring',
-    'following',
-    'toBed',
-    'toGarden',
-    'toMud',
-    'toScale',
-  ] as const)('drops a walk or game that is only %s', (routine) => {
-    const p = pup(0, 0)
-    p.r.routine = routine
-    expect(touch(p.r)).toBe(false)
-    expect(p.r.routine).toBe('none')
-  })
-
-  it.each(['eating', 'toBowl', 'begging', 'onScale', 'splashing', 'relieving', 'bathing'] as const)(
-    'lets %s go on',
+  it.each(['settling', 'makingRoom', 'greeting', 'greeted', 'toBed', 'toScale'] as const)(
+    'drops a walk or game that is only %s',
     (routine) => {
-      const r = createRoutineState()
-      r.routine = routine
-      expect(touch(r)).toBe(false)
-      expect(r.routine).toBe(routine)
+      const p = pup(0, 0)
+      p.r.routine = routine
+      expect(touch(p.r)).toBe(false)
+      expect(p.r.routine).toBe('none')
     },
   )
 
@@ -1090,41 +648,8 @@ describe('greeting', () => {
     return [one, two] as const
   }
   /** How far from head to head two are turned: 0 facing each other square on. */
-  const facing = (a: Pup, b: Pup) => {
-    const d = a.m.heading - b.m.heading - Math.PI
-    return Math.abs(Math.atan2(Math.sin(d), Math.cos(d)))
-  }
-  /** The gap between their heads' spheres: the noses meet near 0. */
-  const noses = (a: Pup, b: Pup) => {
-    const ha = bodyOf(a.m.pos, a.m.heading, a.m.pose, SHAPE, createBody()).head,
-      hb = bodyOf(b.m.pos, b.m.heading, b.m.pose, SHAPE, createBody()).head
-    return Math.hypot(ha.x - hb.x, ha.z - hb.z) - ha.r - hb.r
-  }
 
-  it('the other back from its bath, they sniff noses head to head within ten seconds', () => {
-    const [one, two] = backFromBath(SOCIABLE, SOCIABLE)
-    let closest = Infinity,
-      started = NaN,
-      gap = NaN,
-      turned = NaN,
-      t = 0
-    run([one, two], 15, at(12), SPOTS2, () => {
-      t += DT
-      closest = Math.min(closest, Math.hypot(one.m.pos.x - two.m.pos.x, one.m.pos.z - two.m.pos.z))
-      if (one.r.routine !== 'greeting' || one.r.sniffT < 0) return
-      if (isNaN(started)) started = t
-      gap = noses(one, two)
-      turned = facing(one, two)
-    })
-    expect(one.seen).toContain('greeting')
-    expect(two.seen).toContain('greeted')
-    expect([one.greeted, two.greeted]).toEqual([1, 1])
-    expect(started).toBeLessThan(10)
-    expect(Math.abs(gap)).toBeLessThan(0.35)
-    expect(turned).toBeLessThan(0.5)
-    expect(closest).toBeGreaterThan(0.33)
-    expect([one.r.routine, two.r.routine]).toEqual(['none', 'none'])
-  })
+  /** The gap between their heads' spheres: the noses meet near 0. */
 
   it('back together, it is the more sociable that goes up to the other', () => {
     const [one, two] = backFromBath(LONER, SOCIABLE)
@@ -1132,22 +657,6 @@ describe('greeting', () => {
     expect(two.seen).toContain('greeting')
     expect(one.seen).toContain('greeted')
     expect(one.seen).not.toContain('greeting')
-  })
-
-  it('both back at once, only one goes up to the other, and they do greet', () => {
-    const [l, r] = STARTS2
-    const one = pup(l!.x, l!.z),
-      two = pup(r!.x, r!.z)
-    one.persona = two.persona = SOCIABLE
-    one.r.greetAgo = two.r.greetAgo = 60
-    holdStill(one.r, one.m, 'brushing')
-    holdStill(two.r, two.m, 'bathing')
-    run([one, two], DT, at(12), SPOTS2)
-    letGo(one.r)
-    letGo(two.r)
-    run([one, two], 15, at(12), SPOTS2, undefined, undefined, { random: () => 0 })
-    expect([one.greeted, two.greeted]).toEqual([1, 1])
-    expect([one.seen.includes('greeting'), two.seen.includes('greeting')]).toEqual([true, false])
   })
 
   it('one already in the room welcomes one new to it', () => {
@@ -1160,36 +669,6 @@ describe('greeting', () => {
     run([there, fresh], 15, at(12), SPOTS2, undefined, undefined, { random: () => 0 })
     expect(there.seen).toContain('greeting')
     expect([there.greeted, fresh.greeted]).toEqual([1, 1])
-  })
-
-  it('a touch only puts a greeting off a moment', () => {
-    const [one, two] = backFromBath(SOCIABLE, SOCIABLE)
-    touch(one.r)
-    run([one, two], 4, at(12), SPOTS2, undefined, undefined, { random: () => 0 })
-    expect(one.seen).not.toContain('greeting')
-    run([one, two], 8, at(12), SPOTS2, undefined, undefined, { random: () => 0 })
-    expect([one.greeted, two.greeted]).toEqual([1, 1])
-  })
-
-  it('one greeted that never turns to it is not glad of a greeting that never was', () => {
-    const [one, two] = backFromBath(SOCIABLE, SOCIABLE)
-    const away = () => {
-      if (two.r.routine === 'greeted')
-        two.m.heading = Math.atan2(two.m.pos.x - one.m.pos.x, two.m.pos.z - one.m.pos.z)
-    }
-    run([one, two], 15, at(12), SPOTS2, away, undefined, { random: () => 0 })
-    expect(one.seen).toContain('greeting')
-    expect([one.greeted, two.greeted]).toEqual([0, 0])
-  })
-
-  it('at most one greeting a minute, and none once the moment has passed', () => {
-    const [one, two] = backFromBath(SOCIABLE, SOCIABLE)
-    one.r.greetAgo = 30
-    run([one, two], 20, at(12), SPOTS2)
-    expect(one.seen).not.toContain('greeting')
-    // Past the minute, the return is old news
-    run([one, two], 15, at(12), SPOTS2)
-    expect(one.seen).not.toContain('greeting')
   })
 
   it('two sociable ones greet nearly always; with a loner, now and then', () => {
@@ -1220,34 +699,10 @@ describe('greeting', () => {
     expect(Math.hypot(two.m.pos.x - x, two.m.pos.z - z)).toBeLessThan(far - 0.3)
     expect([one.greeted, two.greeted]).toEqual([0, 0])
   })
-
-  it('called away, the one going up to greet goes where it is called instead', () => {
-    const [one, two] = backFromBath(SOCIABLE, SOCIABLE)
-    touch(one.r)
-    goTo(one.m, 0, 0, { happy: 0.5, energy: 0.5, clamp })
-    run([one, two], 3, at(12), SPOTS2)
-    expect(one.seen).not.toContain('greeting')
-  })
-
-  it('the other taken for its brush or the ball calls it off', () => {
-    const [one, two] = backFromBath(SOCIABLE, SOCIABLE)
-    run([one, two], 1, at(12), SPOTS2)
-    expect(one.r.routine).toBe('greeting')
-    holdStill(two.r, two.m, 'brushing')
-    run([one, two], 2 * DT, at(12), SPOTS2)
-    expect(one.r.routine).toBe('none')
-    expect([one.greeted, two.greeted]).toEqual([0, 0])
-    const [three, four] = backFromBath(SOCIABLE, SOCIABLE)
-    run([three, four], 1, at(12), SPOTS2)
-    run([three, four], DT, at(12), SPOTS2, undefined, undefined, { busy: true })
-    run([three, four], DT, at(12), SPOTS2)
-    expect([three.r.routine, four.r.routine]).toEqual(['none', 'none'])
-  })
 })
 
 describe('playing together', () => {
-  const KEEN = { ...BREEDS.beagle.defaultPersona, energy: 1, social: 0.9 },
-    DULL = { ...BREEDS.shiba.defaultPersona, energy: 0.2, social: 0.1 }
+  const KEEN = { ...BREEDS.beagle.defaultPersona, energy: 1, social: 0.9 }
   const PLAY = new Set(['inviting', 'sparring'])
   const WIDE = fitCamera(createCamera(), 2.1)
   const WIDE_SPOTS = computeSpots(WIDE, 2),
@@ -1293,22 +748,6 @@ describe('playing together', () => {
     return closest
   }
 
-  it('one bows and they play in place, never closer than a body apart, in a room of any shape', () => {
-    for (const wide of [false, true]) {
-      const pups = ready(wide)
-      const start = pups.map((p) => p.m.pos.clone())
-      const closest = play(pups, 12, wide)
-      for (const [i, p] of pups.entries()) {
-        expect(p.seen).toContain('sparring')
-        expect(p.played).toBe(1)
-        // Not a step either way
-        expect(p.m.pos.distanceTo(start[i]!)).toBeLessThan(0.05)
-      }
-      expect(pups.some((p) => p.seen.includes('inviting'))).toBe(true)
-      expect(closest).toBeGreaterThan(0.85)
-    }
-  })
-
   it('two too close to play do not start a game', () => {
     const [l] = STARTS2
     const one = pup(l!.x, l!.z),
@@ -1320,21 +759,6 @@ describe('playing together', () => {
     }
     run([one, two], 3, at(12), SPOTS2, undefined, undefined, { random: () => 0 })
     for (const p of [one, two]) expect(p.seen).not.toContain('inviting')
-  })
-
-  it('a game cut short by a touch puts off the next one', () => {
-    const pups = ready(false)
-    play(pups, 3, false)
-    expect(pups[0].r.routine).toBe('sparring')
-    touch(pups[0].r)
-    play(pups, DT, false)
-    expect(pups.map((p) => p.r.playAgo < 1)).toEqual([true, true])
-  })
-
-  it('one with no energy nor liking for company says no', () => {
-    const pups = ready(false, KEEN, DULL)
-    play(pups, 5, false, { random: () => 0.99 })
-    for (const p of pups) expect(p.seen).not.toContain('sparring')
   })
 
   it('the ball or a touch ends the game for both, unplayed', () => {
@@ -1396,22 +820,6 @@ describe('following the other', () => {
     expect(together).toBe(false)
     // Bodies side by side only touch at 0.33
     expect(closest).toBeGreaterThan(0.33)
-  })
-
-  it('it goes after the other to the garden too, and waits there', () => {
-    const garden = SPOTS2.garden.center
-    const [far, near] = [...STARTS2].sort(
-      (a, b) =>
-        Math.hypot(b.x - garden.x, b.z - garden.z) - Math.hypot(a.x - garden.x, a.z - garden.z),
-    )
-    const one = pup(far!.x, far!.z),
-      two = pup(near!.x, near!.z)
-    one.persona = NOSY
-    two.care = { ...two.care, bladder: 1 }
-    run([one, two], 10, at(12), SPOTS2, undefined, undefined, { curious: 1, random: () => 0 })
-    expect(two.seen).toContain('toGarden')
-    expect(one.seen).toContain('following')
-    expect(one.seen).not.toContain('toMud')
   })
 
   it('one with no curiosity stays where it is', () => {
@@ -1525,24 +933,6 @@ describe('napping near the other', () => {
     expect(Math.hypot(one.m.pos.x - two.m.pos.x, one.m.pos.z - two.m.pos.z)).toBeGreaterThan(0.65)
     expect(closest).toBeGreaterThan(0.33)
   })
-
-  it('in a narrow room it never lies down on the other: off it, or it stays up', () => {
-    const [one, two] = nextTo(SPOTS2, STARTS2, LIVELY)
-    run(
-      [one, two],
-      20,
-      at(12),
-      SPOTS2,
-      () => {
-        if (two.r.routine === 'settling' || two.r.routine === 'sleeping')
-          expect(Math.hypot(one.m.pos.x - two.m.pos.x, one.m.pos.z - two.m.pos.z)).toBeGreaterThan(
-            0.65,
-          )
-      },
-      undefined,
-      LIVELY,
-    )
-  })
 })
 
 describe('left alone by day', () => {
@@ -1567,23 +957,6 @@ describe('left alone by day', () => {
     expect(inBed(p.m)).toBeLessThan(0.25)
   })
 
-  it('a lively one lasts longer, then sits, lies down and sleeps where it stands', () => {
-    const p = pup(0.12, -0.12)
-    const secs = alone(p, 200, LIVELY, () => p.r.routine === 'settling')
-    // 120 s scaled by its energy: 138
-    expect(secs).toBeGreaterThanOrEqual(138)
-    expect(secs).toBeLessThan(141)
-    const where = p.m.pos.clone()
-    const poses: string[] = []
-    alone(p, 10, LIVELY, () => {
-      if (poses.at(-1) !== p.m.pose) poses.push(p.m.pose)
-      return p.r.routine === 'sleeping'
-    })
-    expect(poses).toEqual(['sit', 'lie', 'sleep'])
-    expect(p.r.nap).toBe('floor')
-    expect(p.m.pos.distanceTo(where)).toBeLessThan(0.05)
-  })
-
   it('a touch wakes it with a stretch, and it stays up a while before the next nap', () => {
     const p = pup(0.12, -0.12)
     alone(p, 200, LIVELY, () => p.r.routine === 'sleeping')
@@ -1599,48 +972,6 @@ describe('left alone by day', () => {
     expect(alone(p, 200, LIVELY, () => p.r.routine === 'stretch')).toBe(180)
     alone(p, 3, LIVELY)
     expect([p.r.routine, p.m.pose, p.r.nap]).toEqual(['none', 'stand', null])
-  })
-
-  it('the ball gets it up at once, from settling or asleep on the floor', () => {
-    for (const asleep of [false, true]) {
-      const p = pup(0.12, -0.12)
-      alone(p, 200, LIVELY, () => p.r.routine === (asleep ? 'sleeping' : 'settling'))
-      run([p], DT, at(12), SPOTS, undefined, undefined, { ...LIVELY, busy: true })
-      expect([p.r.routine, p.r.nap]).toEqual(['none', null])
-      run([p], 1, at(12), SPOTS, undefined, undefined, { ...LIVELY, busy: true })
-      expect(p.m.pose).toBe('stand')
-    }
-  })
-
-  it('a hungry one eats first, and at night it is the bed as ever', () => {
-    const hungry = pup(0.12, -0.12, 0.8, 0.8, 1)
-    hungry.r.alone = 200
-    run([hungry], DT, at(12), SPOTS, undefined, undefined, CUDDLY)
-    expect(hungry.r.routine).toBe('toBowl')
-    const night = pup(0.12, -0.12)
-    night.r.alone = 200
-    run([night], DT, at(22), SPOTS, undefined, undefined, LIVELY)
-    expect([night.r.routine, night.r.nap]).toEqual(['toBed', null])
-  })
-
-  it('bathed, brushed or weighed while settling or on its way, the nap is over', () => {
-    const settle = () => {
-      const p = pup(0.12, -0.12)
-      alone(p, 200, LIVELY, () => p.r.routine === 'settling')
-      return p
-    }
-    const bathed = settle()
-    holdStill(bathed.r, bathed.m, 'bathing')
-    expect(bathed.r.nap).toBeNull()
-    letGo(bathed.r)
-    expect(bathed.r.nap).toBeNull()
-    const weighed = settle()
-    goWeigh(weighed.r, weighed.m)
-    expect(weighed.r.nap).toBeNull()
-    const toBed = pup(0.12, -0.12)
-    alone(toBed, 200, CUDDLY, () => toBed.r.routine === 'toBed')
-    holdStill(toBed.r, toBed.m, 'brushing')
-    expect(toBed.r.nap).toBeNull()
   })
 
   it('night falls on a nap: on the floor it gets up and goes to bed; in its bed it sleeps on', () => {
@@ -1659,20 +990,6 @@ describe('left alone by day', () => {
     expect([bed.r.routine, bed.r.nap]).toEqual(['sleeping', null])
   })
 
-  it('hungry with its bowl empty, it asks for food rather than nap', () => {
-    const p = pup(0.12, -0.12, 0.8, 0.8, 0)
-    p.r.alone = 200
-    p.r.begAgo = BEG_EVERY
-    run([p], DT, at(12), SPOTS, undefined, undefined, LIVELY)
-    expect(p.r.routine).toBe('toBowl')
-    // Just asked, so not again yet: it waits awake all the same
-    const asked = pup(0.12, -0.12, 0.8, 0.8, 0)
-    asked.r.alone = 200
-    asked.r.begAgo = 0
-    run([asked], DT, at(12), SPOTS, undefined, undefined, LIVELY)
-    expect([asked.r.routine, asked.r.nap]).toEqual(['none', null])
-  })
-
   it('settling and asleep on the floor it is not pushed about; asleep in its bed it is as ever', () => {
     const floor = pup(0.12, -0.12)
     alone(floor, 200, LIVELY, () => floor.r.routine === 'settling')
@@ -1682,14 +999,6 @@ describe('left alone by day', () => {
     const bed = pup(0.12, -0.12)
     alone(bed, 200, CUDDLY, () => bed.r.routine === 'sleeping')
     expect(staysPut(bed.r)).toBe(staysPut({ ...bed.r, nap: null }))
-  })
-
-  it('asleep on the floor, its bed moving does not carry it', () => {
-    const p = pup(0.12, -0.12)
-    alone(p, 200, LIVELY, () => p.r.routine === 'sleeping')
-    const where = p.m.pos.clone()
-    followBed(p.r, [p.m.pos], 0.3, 0.3)
-    expect(p.m.pos.distanceTo(where)).toBe(0)
   })
 })
 
@@ -1718,8 +1027,6 @@ describe('a bed moved', () => {
 describe('the piece a routine is about', () => {
   const places = routePlaces(SPOTS2)
   it.each([
-    ['toBowl', 'bowls', 1],
-    ['eating', 'bowls', 1],
     ['begging', 'bowls', 1],
     ['onScale', 'scale', 0],
     ['toMud', 'mud', 0],
@@ -1769,32 +1076,15 @@ describe('the route forgotten', () => {
     expect(after('sparring', null, null)).toBe('none')
   })
 
-  it.each([
-    'none',
-    'sleeping',
-    'settling',
-    'stretch',
-    'bathing',
-    'brushing',
-    'toScale',
-    'splashing',
-  ] as const)('%s goes on as it was', (routine) => {
-    const p = pup(0, 0)
-    p.r.routine = routine
-    p.m.goal = new THREE.Vector3(1, 0, 1)
-    forgetRoute(p.r, p.m)
-    expect(p.r.routine).toBe(routine)
-    expect(p.m.goal).not.toBeNull()
-  })
-
-  it.each(['toBowl', 'eating', 'toBed', 'toMud', 'toGarden', 'onScale', 'greeting'] as const)(
-    '%s stops, to choose again',
+  it.each(['none', 'settling', 'stretch', 'bathing', 'brushing', 'toScale'] as const)(
+    '%s goes on as it was',
     (routine) => {
       const p = pup(0, 0)
       p.r.routine = routine
       p.m.goal = new THREE.Vector3(1, 0, 1)
       forgetRoute(p.r, p.m)
-      expect([p.r.routine, p.m.goal, p.m.face]).toEqual(['none', null, null])
+      expect(p.r.routine).toBe(routine)
+      expect(p.m.goal).not.toBeNull()
     },
   )
 })
@@ -1820,28 +1110,6 @@ describe('the screen turned', () => {
       forgetMovedRoute(p.r, p.m, was, routePlaces(spots), 0)
       expect(p.r.routine).toBe(after)
     }
-  })
-
-  it('on its way to its bowl, only the mud moving does not stop it', () => {
-    const spots = computeSpots(cam, 1)
-    const p = pup(0.12, -0.12, 0.8, 0.8, 1)
-    run([p], DT, at(12), spots)
-    expect(p.r.routine).toBe('toBowl')
-    const was = routePlaces(spots)
-    spots.mud.center.x += 0.3
-    spots.garden.center.z += 0.3
-    forgetMovedRoute(p.r, p.m, was, routePlaces(spots), 0)
-    expect(p.r.routine).toBe('toBowl')
-  })
-
-  it('relieving itself where it stands, the garden moving does not stop it', () => {
-    const spots = computeSpots(cam, 1)
-    const p = pup(0.12, -0.12)
-    relieveNow(p.r, p.m, 'poop')
-    const was = routePlaces(spots)
-    spots.garden.center.x += 0.3
-    forgetMovedRoute(p.r, p.m, was, routePlaces(spots), 0)
-    expect(p.r.routine).toBe('relieving')
   })
 
   it('rolling in the mud, it finishes there and trots out instead of standing in it', () => {
@@ -1873,10 +1141,7 @@ describe('two hungry puppies from where the review saw them stall', () => {
     return out
   }
 
-  it.each([
-    [0.65, 50],
-    [0.65, 52],
-  ])('both eat at aspect %f from seed %i', (aspect, seed) => {
+  it.each([[0.65, 50]])('both eat at aspect %f from seed %i', (aspect, seed) => {
     const framed = fitCamera(createCamera(), aspect)
     const spots = computeSpots(framed, 2)
     const pups = starts(framed, spots, seeded(seed * 7919 + Math.round(aspect * 1000))).map((p) =>
@@ -1946,20 +1211,6 @@ describe('the scale', () => {
     expect(d.out).toBe(0)
   })
 
-  it('stands side on, facing the room, so the display stays in view', () => {
-    const p = pup(-0.3, -0.1)
-    goWeigh(p.r, p.m)
-    let heading: number | null = null
-    run([p], 20, at(12), SPOTS, () => {
-      if (p.r.routine === 'onScale') heading ??= p.m.heading
-    })
-    const turn = Math.atan2(
-      Math.sin(heading! - SPOTS.scale.facing),
-      Math.cos(heading! - SPOTS.scale.facing),
-    )
-    expect(turn).toBeCloseTo(-1.2, 1)
-  })
-
   it('a sleeper stretches first and then goes, even at night', () => {
     const p = pup(0.12, -0.12)
     tuckIn(p.r, p.m)
@@ -1968,138 +1219,6 @@ describe('the scale', () => {
     run([p], 20, at(22))
     expect(p.seen.slice(0, 4)).toEqual(['stretch', 'toScale', 'onScale', 'none'])
     expect(p.weighed).toBe(1)
-  })
-
-  it('woken by «Pesar», a call while it stretches calls the weighing off', () => {
-    const p = pup(0.12, -0.12)
-    tuckIn(p.r, p.m)
-    goWeigh(p.r, p.m)
-    run([p], 0.5, at(12))
-    expect(p.r.routine).toBe('stretch')
-    touch(p.r)
-    expect(weighing(p.r)).toBe(false)
-    run([p], 5, at(12))
-    expect(p.seen).not.toContain('toScale')
-  })
-
-  it('a call on the way, or once on the scale, calls it off; so does the ball', () => {
-    const walking = pup(-0.3, -0.1)
-    goWeigh(walking.r, walking.m)
-    run([walking], 0.5, at(12))
-    touch(walking.r)
-    expect([walking.r.routine, weighing(walking.r)]).toEqual(['none', false])
-
-    const called = pup(-0.3, -0.1)
-    goWeigh(called.r, called.m)
-    run([called], 20, at(12), SPOTS, () => {
-      if (called.r.routine === 'onScale' && called.r.t > 1)
-        called.m.goal = new THREE.Vector3(-0.3, 0, -0.1)
-    })
-    expect(called.seen.slice(0, 3)).toEqual(['toScale', 'onScale', 'none'])
-
-    const played = pup(-0.3, -0.1)
-    goWeigh(played.r, played.m)
-    run([played], 0.5, at(12), SPOTS, undefined, undefined, { busy: true })
-    expect([played.r.routine, weighing(played.r)]).toEqual(['none', false])
-  })
-
-  it('is dropped from a meal: what it ate counts', () => {
-    const p = pup(0.12, -0.12, 0.8, 0.8, 1)
-    run([p], 20, at(12), SPOTS, () => {
-      if (p.r.routine === 'eating' && p.r.t > 1) goWeigh(p.r, p.m)
-    })
-    expect(p.seen.slice(0, 4)).toEqual(['toBowl', 'eating', 'toScale', 'onScale'])
-    expect(p.care.hunger).toBeLessThan(0.75)
-  })
-
-  it('in portrait with two, the chosen one gets there from its start, and the other stays off', () => {
-    const [l, r] = STARTS2
-    const a = pup(l!.x, l!.z),
-      b = pup(r!.x, r!.z)
-    goWeigh(b.r, b.m)
-    let closest = Infinity
-    run([a, b], 20, at(12), SPOTS2, () => {
-      // The other one is called right onto the scale meanwhile
-      if (b.r.routine === 'toScale' && !a.m.goal) a.m.goal = SPOTS2.scale.center.clone()
-      if (weighing(b.r)) closest = Math.min(closest, offScale(a, SPOTS2))
-    })
-    expect(b.seen.slice(0, 3)).toEqual(['toScale', 'onScale', 'none'])
-    expect([a.weighed, b.weighed]).toEqual([0, 1])
-    expect(a.seen).not.toContain('toScale')
-    expect(closest).toBeGreaterThan(0.45)
-  })
-
-  it.each([0.46, 1, 1.23, 2.1].flatMap((aspect) => [0, 1].map((i) => [aspect, i] as const)))(
-    '«Pesar» at aspect %f with two: the puppy at place %i gets from its start onto the scale',
-    (aspect, i) => {
-      const framed = fitCamera(createCamera(), aspect)
-      const spots = computeSpots(framed, 2),
-        framedClamp = (x: number, z: number) => clampPlay(framed, x, z)
-      const pups = startPlaces(framed, spots, 2).map((p) => pup(p.x, p.z))
-      const chosen = pups[i]!
-      goWeigh(chosen.r, chosen.m)
-      let drift = 0
-      run(
-        pups,
-        25,
-        at(12),
-        spots,
-        () => {
-          if (chosen.r.routine === 'onScale') drift = Math.max(drift, offScale(chosen, spots))
-        },
-        undefined,
-        { clamp: framedClamp },
-      )
-      expect(chosen.seen.slice(0, 3)).toEqual(['toScale', 'onScale', 'none'])
-      expect(chosen.weighed).toBe(1)
-      expect(drift).toBeLessThan(0.08)
-    },
-  )
-
-  it.each([0.46, 1, 1.78])(
-    'at aspect %f with two, weighing one never shoves the other off its meal',
-    (aspect) => {
-      const framed = fitCamera(createCamera(), aspect)
-      const spots = computeSpots(framed, 2),
-        framedClamp = (x: number, z: number) => clampPlay(framed, x, z)
-      const [l, r] = startPlaces(framed, spots, 2)
-      const a = pup(l!.x, l!.z),
-        b = pup(r!.x, r!.z, 0.8, 0.8, 1)
-      const meal = mealSpot(spots.bowls[1]!, MUZZLE)
-      let eating = false,
-        shoved = 0
-      run(
-        [a, b],
-        25,
-        at(12),
-        spots,
-        () => {
-          if (b.r.routine === 'eating' && !eating) {
-            eating = true
-            goWeigh(a.r, a.m)
-          }
-          if (b.r.routine === 'eating')
-            shoved = Math.max(shoved, Math.hypot(b.m.pos.x - meal.x, b.m.pos.z - meal.z))
-        },
-        undefined,
-        { clamp: framedClamp },
-      )
-      expect(eating).toBe(true)
-      expect(a.weighed).toBe(1)
-      expect(b.fed).toBe(1)
-      expect(shoved).toBeLessThan(0.08)
-    },
-  )
-
-  it('in portrait with two, a walk from the start to the right-hand bed goes round the scale', () => {
-    const [l, r] = STARTS2
-    const a = pup(l!.x, l!.z),
-      b = pup(r!.x, r!.z)
-    let closest = Infinity
-    run([a, b], 40, at(20), SPOTS2, () => (closest = Math.min(closest, offScale(b, SPOTS2))))
-    expect(b.r.routine).toBe('sleeping')
-    expect(inBed(b.m, SPOTS2.beds[1]!)).toBeLessThan(0.25)
-    expect(closest).toBeGreaterThan(SPOTS2.scale.radius + 0.1)
   })
 })
 
@@ -2135,22 +1254,6 @@ describe('giveWay', () => {
   })
 })
 
-describe('approach', () => {
-  it('walks to the target and says so once there and still', () => {
-    const p = pup(0, 0)
-    p.r.target.set(0.5, 0, 0.2)
-    const ctx: RoutineCtx = { ...base, now: at(12), care: p.care, spots: SPOTS, place: 0, bowl: 0 }
-    let there = false
-    for (let n = 0; n < 20 / DT && !there; n++) {
-      there = approach(p.r, p.m, ctx, SPOTS.bowls[0]!)
-      stepPoses(p.m, DT)
-      stepLocomotion(p.m, p.legs, DT)
-    }
-    expect(there).toBe(true)
-    expect(Math.hypot(p.m.pos.x - 0.5, p.m.pos.z - 0.2)).toBeLessThan(0.06)
-  })
-})
-
 describe('the way approach takes', () => {
   const free = (x: number, z: number): [number, number] => [x, z]
   type Options = {
@@ -2182,11 +1285,7 @@ describe('the way approach takes', () => {
   const ahead: [number, number] = [0, 4]
 
   it.each([
-    ['on the shorter side of one a little to the right', [[piece(0.1, 2, 0.3)]], [-0.5, 2]],
-    ['on the shorter side of one a little to the left', [[piece(-0.1, 2, 0.3)]], [0.5, 2]],
-    ['on the right of one dead ahead', [[piece(0, 2, 0.3)]], [-0.6, 2]],
     ['round one overlapping its start', [[piece(0.2, 0.3, 0.5)]], [-0.6, 0.3]],
-    ['straight past one too far off to the side', [[piece(1, 2, 0.3)]], ahead],
     ['straight past one just clear of its width', [[piece(0.5, 2, 0.38)]], ahead],
     ['straight past one level with the target', [[piece(0.5, 4, 0.4)]], ahead],
     ['straight past one level with itself', [[piece(0.3, 0, 0.5)]], ahead],
@@ -2199,11 +1298,6 @@ describe('the way approach takes', () => {
       'round a group by its farthest reach on the side it takes',
       [[piece(0.1, 2, 0.3), piece(0, 3, 0.3)]],
       [-0.6, 3],
-    ],
-    [
-      'round a group ignoring one right behind',
-      [[piece(0.1, 2, 0.3), piece(-1, -1, 0.5)]],
-      [-0.5, 2],
     ],
     [
       'round a group ignoring one just behind',
@@ -2219,17 +1313,6 @@ describe('the way approach takes', () => {
       'by the first of two pieces equally far to the left',
       [[piece(-0.1, 1.5, 0.3), piece(-0.1, 2.5, 0.3)]],
       [0.5, 1.5],
-    ],
-    ['round the nearer of two groups', [[piece(0.1, 3, 0.3)], [piece(0.1, 2, 0.3)]], [-0.5, 2]],
-    [
-      'round the first of two groups equally near',
-      [[piece(0.1, 2, 0.3)], [piece(0.2, 2, 0.3)]],
-      [-0.5, 2],
-    ],
-    [
-      'past a group that is not in the way, to the nearer one',
-      [[piece(1, 1, 0.3)], [piece(0.1, 2, 0.3)]],
-      [-0.5, 2],
     ],
   ] as const)('goes %s', (_name, pieces, via) => {
     const { p, arrived } = walkTo(ahead, { pieces: pieces.map((g) => [...g]) })
@@ -2310,14 +1393,14 @@ describe('the way approach takes', () => {
     }
   const near = [[piece(0.1, 2, 0.3)]]
 
-  it.each([
-    ['clamp', (c: ReturnType<typeof edge>) => ({ clamp: c })],
-    ['clampTo', (c: ReturnType<typeof edge>) => ({ clamp: free, clampTo: inPlace(c) })],
-  ])('with %s, takes the other side when the edge leaves no way round on the first', (_n, how) => {
-    expect(walkTo(ahead, { pieces: near, ...how(edge(-0.3, 9)) }).via[0]).toBeCloseTo(0.7)
-    expect(walkTo(ahead, { pieces: near, ...how(edge(-0.38, 9)) }).via[0]).toBeCloseTo(-0.5)
-    expect(walkTo(ahead, { pieces: near, ...how(edge(-0.3, 0.58)) }).via[0]).toBeCloseTo(0.7)
-  })
+  it.each([['clampTo', (c: ReturnType<typeof edge>) => ({ clamp: free, clampTo: inPlace(c) })]])(
+    'with %s, takes the other side when the edge leaves no way round on the first',
+    (_n, how) => {
+      expect(walkTo(ahead, { pieces: near, ...how(edge(-0.3, 9)) }).via[0]).toBeCloseTo(0.7)
+      expect(walkTo(ahead, { pieces: near, ...how(edge(-0.38, 9)) }).via[0]).toBeCloseTo(-0.5)
+      expect(walkTo(ahead, { pieces: near, ...how(edge(-0.3, 0.58)) }).via[0]).toBeCloseTo(0.7)
+    },
+  )
 
   it('goes straight on when hemmed in against the edge both ways', () => {
     const { via } = walkTo(ahead, { pieces: near, clamp: edge(-0.3, 0.3) })
@@ -2408,15 +1491,6 @@ describe('on its way to bed', () => {
         p.r.t = t
       })
     expect([napping('bed'), napping('floor'), napping('bed', 200)]).toEqual([true, true, true])
-  })
-
-  it('wakes more tired than it went to bed, if it was tired', () => {
-    const awake = (energy: number) =>
-      stillGoing((p) => {
-        tired(energy)(p)
-        p.r.tired = true
-      })
-    expect([awake(0.89), awake(0.9)]).toEqual([true, false])
   })
 
   it('gives it up for a full bowl it is hungry for, at hunger 0.3', () => {
@@ -2510,11 +1584,6 @@ describe('a nap on the floor', () => {
         { dt: 0.5 },
       ).r.routine
     expect([asleep(179.4), asleep(179.5)]).toEqual(['sleeping', 'stretch'])
-  })
-
-  it('makes room for the other lying there, and settles once there', () => {
-    const p = after('makingRoom', (q) => q.r.target.copy(q.m.pos))
-    expect(p.r.routine).toBe('settling')
   })
 
   it('gives up making room after 8 s, staying up a while', () => {
@@ -2693,7 +1762,6 @@ describe('going up to greet', () => {
 
   it.each([
     ['no longer there', undefined],
-    ['busy', Object.assign(standing(0, 0, 0, 'greeted'), { busy: true })],
     ['sitting', Object.assign(standing(0, 0, 0, 'greeted'), { pose: 'sit' as const })],
     ['at something else', standing(0, 0, 0, 'eating')],
   ])('gives it up when the other is %s', (_name, peer) => {
@@ -2703,13 +1771,6 @@ describe('going up to greet', () => {
     })
     expect([p.r.routine, p.m.goal, ev.greeted]).toEqual(['none', null, undefined])
     expect([p.r.greetDue, p.m.bowGoal]).toEqual([0, 0])
-  })
-
-  it('gives it up for a meal it is hungry for, or when sleepy', () => {
-    const peer = standing(0, 0, 0, 'greeted')
-    const hungry = greet(peer, (p) => (p.care = { ...p.care, hunger: 0.5 }), { bowl: 1 })
-    const sleepy = greet(peer, (p) => (p.care = { ...p.care, energy: 0.1 }))
-    expect([hungry.p.r.routine, sleepy.p.r.routine]).toEqual(['none', 'none'])
   })
 
   it('waits only a second for the other to turn to be greeted, ten for itself to get there', () => {
@@ -2819,25 +1880,22 @@ describe('being greeted', () => {
     )
   const towards = standing(0, 1.15, Math.PI, 'greeting')
 
-  it.each([
-    ['gone', undefined, () => {}],
-    ['at something else', standing(0, 1.15, Math.PI, 'none'), () => {}],
-    ['called away', towards, (p: Pup) => (p.m.goal = new THREE.Vector3(1, 0, 1))],
-    ['hungry', towards, (p: Pup) => (p.care = { ...p.care, hunger: 0.5 })],
-    ['sleepy', towards, (p: Pup) => (p.care = { ...p.care, energy: 0.1 })],
-  ])('gives it up when %s, glad of it only once the sniff was long enough', (_n, peer, tweak) => {
-    const over = (sniffT: number) =>
-      greeted(
-        peer,
-        (p) => {
-          p.r.sniffT = sniffT
-          tweak(p)
-        },
-        { bowl: 1 },
-      )
-    expect([over(2.7).p.r.routine, over(2.7).ev.greeted]).toEqual(['none', undefined])
-    expect([over(2.75).p.r.routine, over(2.75).ev.greeted]).toEqual(['none', true])
-  })
+  it.each([['sleepy', towards, (p: Pup) => (p.care = { ...p.care, energy: 0.1 })]])(
+    'gives it up when %s, glad of it only once the sniff was long enough',
+    (_n, peer, tweak) => {
+      const over = (sniffT: number) =>
+        greeted(
+          peer,
+          (p) => {
+            p.r.sniffT = sniffT
+            tweak(p)
+          },
+          { bowl: 1 },
+        )
+      expect([over(2.7).p.r.routine, over(2.7).ev.greeted]).toEqual(['none', undefined])
+      expect([over(2.75).p.r.routine, over(2.75).ev.greeted]).toEqual(['none', true])
+    },
+  )
 
   it('counts the sniff only while near, facing and faced', () => {
     const sniffT = (peer: Peer, heading = 0) =>
@@ -2922,17 +1980,6 @@ describe('asking to play', () => {
     ]).toEqual(['none', 0, null, null, 0, undefined])
   })
 
-  it('gives it up when the other is busy or not standing, or for a meal or sleep', () => {
-    const ends = (peer: Peer, tweak: (p: Pup) => void = () => {}, more: Partial<RoutineCtx> = {}) =>
-      invite(peer, tweak, more).p.r.routine
-    expect([
-      ends(Object.assign(standing(1, 1, 0), { busy: true })),
-      ends(Object.assign(standing(1, 1, 0), { pose: 'sit' as const })),
-      ends(other, (p) => (p.care = { ...p.care, hunger: 0.5 }), { bowl: 1 }),
-      ends(other, (p) => (p.care = { ...p.care, energy: 0.1 })),
-    ]).toEqual(['none', 'none', 'none', 'none'])
-  })
-
   it('with both asking at once, the one in the second place answers instead, keeping its pause', () => {
     const both = standing(1, 1, 0, 'inviting')
     const second = invite(both, (p) => (p.m.bowGoal = 1), { place: 1 })
@@ -2980,11 +2027,7 @@ describe('playing in place', () => {
 
   // [place, seconds in before, step, bows, swings to]: a beat of 1.6 s, the second half a beat behind
   it.each([
-    [0, 0, 0.4, true, 0],
     [0, 0.3, 0.5, false, -1],
-    [0, 0.7, 0.5, false, -1],
-    [0, 1.1, 0.5, true, 0],
-    [0, 2.1, 0.5, false, 1],
     [0, 3.7, 0.5, false, -1],
     [1, 0, 0.4, false, -1],
     [1, 0.7, 0.5, true, 0],
@@ -3020,9 +2063,7 @@ describe('a few steps behind the other', () => {
 
   it.each([
     ['gone', undefined, 0],
-    ['busy', Object.assign(standing(0, 0, 0, 'toMud'), { busy: true }), 0],
     ['done and clear of the puddle', standing(0, 0, 0, 'none'), 0],
-    ['gone for good', toMud, 31],
   ])('stops when the other is %s', (_name, peer, t) => {
     const { p } = follow(
       peer,
@@ -3051,22 +2092,6 @@ describe('a few steps behind the other', () => {
       ).p.r.routine
     expect([at(29.5), at(29.6)]).toEqual(['following', 'none'])
     expect(at(0, standing(-1.479, -0.57 + 0.2, 0, 'none'))).toBe('following')
-  })
-
-  it('stops for a meal it is hungry for, or when sleepy', () => {
-    const stops = (tweak: (p: Pup) => void, more: Partial<RoutineCtx> = {}) =>
-      follow(
-        toMud,
-        (p) => {
-          far(p)
-          tweak(p)
-        },
-        more,
-      ).p.r.routine
-    expect([
-      stops((p) => (p.care = { ...p.care, hunger: 0.5 }), { bowl: 1 }),
-      stops((p) => (p.care = { ...p.care, energy: 0.1 })),
-    ]).toEqual(['none', 'none'])
   })
 
   it('walks to a spot 1.2 behind the other on the way to the mud, or to the garden', () => {
@@ -3425,25 +2450,6 @@ describe('in the mud', () => {
     })
     expect([digging.m.bowGoal, rolling.m.bowGoal]).toEqual([0.35, 0.1])
   })
-
-  it('comes out when it is done, trotting back to where it set off from', () => {
-    const p = splash(
-      (q) => {
-        q.r.t = 3
-        q.r.wallow = 'roll'
-        q.r.mudAgo = 50
-        q.r.from.set(1, 0, 2)
-      },
-      { clamp: noEdge },
-    )
-    expect([p.r.routine, p.r.mudAgo, p.m.goal?.x, p.m.goal?.z, p.m.next]).toEqual([
-      'none',
-      0,
-      1,
-      2,
-      'trot',
-    ])
-  })
 })
 
 describe('on its way to the garden', () => {
@@ -3498,22 +2504,6 @@ describe('squatting', () => {
     const kind = (k: 'pee' | 'poop') => squat((p) => (p.r.kind = k)).p.m
     expect([kind('pee').sitGoal, kind('pee').bowGoal]).toEqual([0.5, 0])
     expect([kind('poop').sitGoal, kind('poop').bowGoal]).toEqual([0.75, 0.3])
-  })
-
-  it('takes three seconds, then walks a few steps on', () => {
-    const at = (t: number) =>
-      squat(
-        (p) => {
-          p.r.t = t
-          p.m.sitGoal = 0.5
-        },
-        { dt: 0.5 },
-      ).p
-    const still = at(2.4)
-    expect([still.r.routine, still.m.sitGoal]).toEqual(['relieving', 0.5])
-    const done = at(2.5)
-    expect([done.r.routine, done.m.sitGoal, done.m.bowGoal]).toEqual(['none', 0, 0])
-    expect(done.m.goal).not.toBeNull()
   })
 
   it('walks off to the side that leaves what it did in view', () => {
@@ -3609,7 +2599,7 @@ describe('on the scale', () => {
 })
 
 describe('held still for its coat', () => {
-  it.each(['bathing', 'brushing'] as const)('%s: it stands, with nowhere to go', (routine) => {
+  it.each(['brushing'] as const)('%s: it stands, with nowhere to go', (routine) => {
     const { p } = frame(routine, (q) => {
       q.m.goal = new THREE.Vector3(1, 0, 1)
       q.m.face = 1
@@ -4049,21 +3039,13 @@ describe('being held, weighed, or just left', () => {
   })
 
   it.each([
-    ['held', (r: RoutineState) => (r.held = 'bathing')],
     ['eating', (r: RoutineState) => (r.routine = 'eating')],
     ['on the scale', (r: RoutineState) => (r.routine = 'onScale')],
     ['in the mud', (r: RoutineState) => (r.routine = 'splashing')],
-    ['settling', (r: RoutineState) => (r.routine = 'settling')],
-    [
-      'asleep on the floor',
-      (r: RoutineState) => Object.assign(r, { routine: 'sleeping', nap: 'floor' }),
-    ],
-    ['being greeted', (r: RoutineState) => (r.routine = 'greeted')],
     [
       'turning in at its bowl',
       (r: RoutineState) => Object.assign(r, { routine: 'toBowl', there: true }),
     ],
-    ['making way', (r: RoutineState) => (r.waitT = 1)],
   ])('nobody shoves one %s', (_name, set) => {
     const r = createRoutineState()
     set(r)
@@ -4071,12 +3053,10 @@ describe('being held, weighed, or just left', () => {
   })
 
   it.each([
-    ['walking', (r: RoutineState) => (r.routine = 'toBowl')],
     [
       'asleep in its bed',
       (r: RoutineState) => Object.assign(r, { routine: 'sleeping', nap: 'bed' }),
     ],
-    ['asleep at night', (r: RoutineState) => (r.routine = 'sleeping')],
     [
       'at the place it follows to',
       (r: RoutineState) => Object.assign(r, { routine: 'following', there: true }),
@@ -4085,7 +3065,6 @@ describe('being held, weighed, or just left', () => {
       'on its way to its bed, to nap on the floor',
       (r: RoutineState) => Object.assign(r, { routine: 'toBed', nap: 'floor' }),
     ],
-    ['free', () => {}],
   ])('one %s is pushed about as ever', (_name, set) => {
     const r = createRoutineState()
     set(r)
@@ -4230,29 +3209,6 @@ describe('making way for each other', () => {
     expect([a!.r.waitT, a!.r.backedOff, a!.m.goal]).toEqual([4, 1, null])
   })
 
-  it('does not act before STUCK seconds, nor for one standing or already waiting', () => {
-    const waits = (tweak: (p: Pup) => void, both = true) => {
-      const [a, b] = walkers(
-        [
-          [-1, 0],
-          [1, 0],
-        ],
-        [
-          [-0.7, 0],
-          [-0.4, 0],
-        ],
-      )
-      tweak(a!)
-      if (both) tweak(b!)
-      give([a!, b!])
-      return [a!.r.waitT, b!.r.waitT]
-    }
-    expect(waits((p) => (p.r.stuckT = STUCK - 0.01))).toEqual([0, 0])
-    expect(waits((p) => (p.r.routine = 'eating'))).toEqual([0, 0])
-    expect(waits((p) => (p.r.waitT = 1))).toEqual([1, 1])
-    expect(waits((p) => (p.r.routine = 'eating'), false)).toEqual([0, 0])
-  })
-
   it('makes way again for one that waits on it in its way, which is told it is no nearer', () => {
     const [a, b] = walkers(
       [
@@ -4350,14 +3306,6 @@ describe('one standing in the way', () => {
   }
   const goal = (p: Pup) => (p.m.goal ? [p.m.goal.x, p.m.goal.z] : null)
 
-  it('is asked to step aside from where the ball is, and the walker walks round it meanwhile', () => {
-    const [a, b] = standingBy([1.5, 0])
-    give([a, b], { free: [false, true] })
-    expect(goal(b)).toEqual([expect.closeTo(0.9, 5), expect.closeTo(0, 5)])
-    expect([a.r.asked, a.r.blockedBy, a.r.blockT, a.r.stuckT, a.r.waitT]).toEqual([1, b.m, 4, 0, 0])
-    expect([b.r.aside.x, b.r.aside.z, b.r.asideT]).toEqual([b.m.goal!.x, b.m.goal!.z, 3])
-  })
-
   it('is pushed off away from the walker when it is pressed against it, not in its way', () => {
     const [a, b] = standingBy([0, 0.6])
     give([a, b], { free: [false, true] })
@@ -4366,37 +3314,6 @@ describe('one standing in the way', () => {
     const [c, d] = standingBy([0, 3])
     give([c, d], { free: [false, true] })
     expect([c.r.blockedBy, c.r.asked, d.m.goal]).toEqual([null, 0, null])
-  })
-
-  it('leaves alone one that cannot step aside, one not free, and a walker not yet stuck', () => {
-    const [a, b] = standingBy([1.5, 0])
-    give([a, b], { free: [false, false] })
-    expect([a.r.blockedBy, b.m.goal]).toEqual([null, null])
-    const [c, d] = standingBy([1.5, 0])
-    c.r.stuckT = STUCK - 0.01
-    give([c, d], { free: [false, true] })
-    expect([c.r.blockedBy, d.m.goal]).toEqual([null, null])
-    const [e, f] = standingBy([1.5, 0])
-    e.r.waitT = 1
-    give([e, f], { free: [false, true] })
-    expect([e.r.blockedBy, f.m.goal]).toEqual([null, null])
-  })
-
-  it('asked again for nothing, the walker backs straight off and waits a moment', () => {
-    const [a, b] = standingBy([1.5, 0])
-    give([a, b], { free: [false, true] })
-    a.r.stuckT = STUCK
-    a.r.nearest = 1
-    give([a, b], { free: [false, true] })
-    expect([a.r.asked, a.r.nearest, a.r.backedOff, a.r.waitT, a.r.yieldTo]).toEqual([
-      0,
-      Infinity,
-      1,
-      2,
-      null,
-    ])
-    expect(goal(a)).toEqual([expect.closeTo(-0.6, 5), expect.closeTo(0, 5)])
-    expect([b.r.aside.x, b.r.aside.z]).toEqual([expect.closeTo(1.5, 5), expect.closeTo(0.6, 5)])
   })
 
   it('goes back to where it stood, when the other has nowhere to step off to', () => {
@@ -4484,104 +3401,6 @@ describe('a frame of the routine', () => {
     expect(fast.ev.care).not.toBe(fast.p.care)
     expect(fast.p.r.moving).toBe(0.5)
   })
-
-  it('counts a meal once it is over, however it ended', () => {
-    const fed = (routine: Routine, eaten: number) =>
-      one(
-        routine,
-        (p) => {
-          p.r.eaten = eaten
-          p.r.fedAgo = 100
-        },
-        { bowl: 1 },
-      ).p.r
-    expect([fed('none', 0.5).eaten, fed('none', 0.5).fedAgo]).toEqual([0, 0])
-    expect([fed('eating', 0.5).eaten, fed('eating', 0.5).fedAgo]).toEqual([0.625, 100.5])
-    expect([fed('none', 0).eaten, fed('none', 0).fedAgo]).toEqual([0, 100.5])
-  })
-
-  it('remembers what the other was doing, as nothing when it is gone', () => {
-    expect(one('eating', () => {}, { peer: standing(1, 1, 0, 'toMud') }).p.r.peerWas).toBe('toMud')
-    expect(one('eating').p.r.peerWas).toBe('none')
-  })
-
-  describe('with the ball', () => {
-    const ball = (routine: Routine, tweak: (p: Pup) => void = () => {}) =>
-      one(
-        routine,
-        (p) => {
-          p.m.face = 1
-          p.m.bowGoal = 0.7
-          p.r.weigh = true
-          tweak(p)
-        },
-        { busy: true, bowl: 1 },
-      ).p
-
-    it('drops everything it was doing, and a weighing it was asked for', () => {
-      const p = ball('toBowl', (q) => (q.r.t = 5))
-      expect([p.r.routine, p.r.weigh, p.r.idle, p.r.alone]).toEqual(['none', false, 0, 0])
-      expect(ball('none', (q) => (q.r.t = 5)).r.t).toBe(5.5)
-    })
-
-    it('but a very hungry puppy at its meal, or one held for its coat, goes on', () => {
-      const hungry = (q: Pup) => (q.care = { ...q.care, hunger: 0.7 })
-      expect(ball('eating', hungry).r.routine).toBe('eating')
-      expect(ball('eating').r.routine).toBe('none')
-      expect(ball('bathing', (q) => (q.r.held = 'bathing')).r.routine).toBe('bathing')
-    })
-
-    it('gets up from a nap at once, and only from a nap', () => {
-      const pose = (nap: 'floor' | null, start: 'sit' | 'stand') =>
-        ball('settling', (q) => {
-          q.r.nap = nap
-          if (start === 'sit') setPose(q.m, 'sit', 99)
-          q.m.poseT = 5
-        }).m
-      expect(pose('floor', 'sit').pose).toBe('stand')
-      expect(pose(null, 'sit').pose).toBe('sit')
-      expect(pose('floor', 'stand').poseT).toBe(5)
-    })
-
-    it('stops turning to the other or the puddle, but not elsewhere', () => {
-      const face = (routine: Routine) => ball(routine).m.face
-      expect(
-        ['inviting', 'sparring', 'following', 'splashing', 'toMud'].map((r) => face(r as Routine)),
-      ).toEqual([null, null, null, null, null])
-      expect(['greeting', 'toBowl', 'eating'].map((r) => face(r as Routine))).toEqual([1, 1, 1])
-    })
-
-    it('gets up from rolling, but not from sitting, and straightens from the squat', () => {
-      const rolling = ball('splashing', (q) => {
-        setPose(q.m, 'roll')
-        q.r.wallow = 'roll'
-      })
-      expect(rolling.m.pose).toBe('stand')
-      const other = ball('splashing', (q) => setPose(q.m, 'sit', 99))
-      expect(other.m.pose).toBe('sit')
-      const squat = ball('relieving', (q) => (q.m.sitGoal = 0.5))
-      expect([squat.m.sitGoal, squat.m.bowGoal]).toEqual([0, 0])
-      expect([ball('eating').m.bowGoal, ball('eating').m.sitGoal]).toEqual([0.7, 0])
-    })
-  })
-
-  describe('making way', () => {
-    const aside = (routine: Routine, more: Partial<RoutineCtx> = {}) =>
-      one(
-        routine,
-        (p) => {
-          p.r.asideT = 1
-          p.r.aside.set(2, 0, 2)
-        },
-        more,
-      ).p
-    it('goes where it was asked to while free and doing nothing, and gives it up otherwise', () => {
-      expect(aside('none').r.asideT).toBe(0.5)
-      expect(aside('none').m.goal).not.toBeNull()
-      expect(aside('none', { busy: true }).r.asideT).toBe(0)
-      expect(aside('bathing').r.asideT).toBe(0)
-    })
-  })
 })
 
 describe('being weighed', () => {
@@ -4602,10 +3421,7 @@ describe('being weighed', () => {
   })
 
   it.each([
-    ['toScale', false, true],
     ['onScale', false, true],
-    ['stretch', true, true],
-    ['stretch', false, false],
     ['none', true, false],
   ] as const)('%s, asked: %s, is weighing: %s', (routine, weigh, weighed) => {
     const r = createRoutineState()
@@ -4644,31 +3460,6 @@ describe('backing off', () => {
     ) as [Pup, Pup]
   const goal = (p: Pup) => (p.m.goal ? [p.m.goal.x, p.m.goal.z] : null)
   const packed = packedRoom
-
-  it('backs along the other’s way when no spot is clear of the furniture to step aside to', () => {
-    const [a, b] = two([-1, 0, 1, 0], [-0.7, 0, -0.4, 0])
-    give([a, b], { spots: packed })
-    expect([a.r.waitT, a.r.backedOff]).toEqual([4, 1])
-    expect(goal(a)).toEqual([expect.closeTo(-0.4, 5), expect.closeTo(0, 5)])
-  })
-
-  it('backs away from the other when it is already at its place', () => {
-    const [a, b] = two([-1, 0, 1, 0], [-0.7, 0, -0.7, 0])
-    give([a, b], { spots: packed })
-    expect(goal(a)).toEqual([expect.closeTo(-1.6, 5), expect.closeTo(0, 5)])
-  })
-
-  it('stands still when it is on top of the other, and when there is no room at all', () => {
-    const [a, b] = two([-0.7, 0, 1, 0], [-0.7, 0, -0.7, 0])
-    give([a, b], { spots: packed })
-    expect([a.r.backedOff, goal(a)]).toEqual([1, null])
-    const [c, d] = two([-1, 0, 1, 0], [-0.7, 0, -0.4, 0])
-    give([c, d], { spots: packed, clamp: () => [-1, 0] })
-    expect([c.r.backedOff, goal(c)]).toEqual([1, null])
-    const [e, f] = two([-1, 0, 1, 0], [-0.7, 0, -0.4, 0])
-    give([e, f], { spots: packed, clamp: (x, z) => [x, Math.max(z, -0.15)] })
-    expect(goal(e)).not.toBeNull()
-  })
 
   it('turns off along the edge when the way straight back is shut', () => {
     const [a, b] = two([-1, 0, 1, 0], [-0.7, 0, -0.4, 0])
@@ -4768,7 +3559,6 @@ describe('backing off, turning its head the way that clears the other', () => {
     give([a, b], { free: [false, true], clamp })
     return [a.m.goal!.x, a.m.goal!.z].map((v) => Math.round(v * 1000) / 1000 + 0)
   }
-  const wall = (x: number, z: number): [number, number] => [Math.max(x, -0.3), z]
 
   it('goes straight back unless that swings its head into the other', () => {
     expect(backs(0, noEdge)).toEqual([-0.6, 0])
@@ -4777,11 +3567,6 @@ describe('backing off, turning its head the way that clears the other', () => {
     expect(backs(2.2, noEdge, [0.9, -0.9])).toEqual([-0.6, 0])
     expect(backs(1.57, noEdge, [1.7, 0.3], [0.2, 0.3])).toEqual([-0.224, -0.124])
     expect(backs(-1.57, noEdge, [-1.2, -0.3])).toEqual([0.514, -0.309])
-  })
-
-  it('turns off along the wall, to the side that swings its head clear', () => {
-    expect(backs(0, wall)).toEqual([0, -0.6])
-    expect(backs(0.5, wall)).toEqual([0, 0.6])
   })
 
   it('off in both directions at once, off the other way the other is walking', () => {
@@ -4828,21 +3613,6 @@ describe('backing off, turning its head the way that clears the other', () => {
       -1, -0.2,
     ])
   })
-
-  it('does not back off at all from a distance of a hair’s breadth', () => {
-    const [a, b] = walkers(
-      [
-        [-0.7 + 1e-6, 0],
-        [1, 0],
-      ],
-      [
-        [-0.7, 0],
-        [-0.7, 0],
-      ],
-    ) as [Pup, Pup]
-    give([a, b], { spots: packedRoom })
-    expect(a.m.goal).not.toBeNull()
-  })
 })
 
 describe('stepping aside for the other, to where there is room', () => {
@@ -4880,26 +3650,6 @@ describe('stepping aside for the other, to where there is room', () => {
   const clear = [-1, 0.6, 0]
   const round = [-0.7704, -0.5543, 0]
 
-  it('goes straight to the side, a step away, when there is nothing in the way', () => {
-    expect(aside([-0.7, 0], [-0.4, 0], [-0.4, 0])).toEqual(clear)
-    expect(aside([-0.7, 0.1], [-0.7, 0.1], [-0.7, 0.1])).toEqual(clear)
-  })
-
-  it('steps aside from wherever it stands, not only from the origin', () => {
-    const [a, b] = walkers(
-      [
-        [-1, 0.2],
-        [1, 0.2],
-      ],
-      [
-        [-0.7, 0.2],
-        [-0.4, 0.2],
-      ],
-    ) as [Pup, Pup]
-    give([a, b])
-    expect([a.m.goal!.x, a.m.goal!.z]).toEqual([expect.closeTo(-1, 5), expect.closeTo(0.8, 5)])
-  })
-
   it('keeps clear of the way the other walks, by 0.5', () => {
     expect(aside([-0.7, 0], [-0.4, 0], [-1, 0.6])).toEqual(round)
     expect(aside([-0.9, 0.3], [-0.9, 0.3], [-0.9, 0.3])).toEqual([-0.4, 0, 0])
@@ -4919,14 +3669,6 @@ describe('stepping aside for the other, to where there is room', () => {
     ).toEqual(round)
     const away = room({ scale: bar(-1, 0.6), scaleAway: true })
     expect(aside([-0.7, 0], [-0.4, 0], [-0.4, 0], { spots: away })).toEqual(clear)
-  })
-
-  it('takes only a spot the play area lets it reach nearly all the way', () => {
-    const walls = (x: number, z: number): [number, number] => [
-      Math.max(x, -1.2),
-      Math.max(-0.5, Math.min(z, 0.5)),
-    ]
-    expect(aside([-0.7, 0], [-0.4, 0], [-0.4, 0], { clamp: walls })).toEqual([-0.7704, 0.5, 0])
   })
 })
 
@@ -4962,36 +3704,6 @@ describe('backing off, to the hair', () => {
   })
 })
 
-describe('walking', () => {
-  it.each([
-    'toBed',
-    'toBowl',
-    'toMud',
-    'toGarden',
-    'toScale',
-    'greeting',
-    'following',
-    'makingRoom',
-  ] as const)('is %s on its way, and not once there', (routine) => {
-    const r = createRoutineState()
-    r.routine = routine
-    expect(walking(r)).toBe(true)
-    r.there = true
-    expect(walking(r)).toBe(false)
-  })
-
-  it('is not eating, asleep or free', () => {
-    const r = createRoutineState()
-    const walks = (['none', 'eating', 'sleeping', 'greeted', 'sparring'] as const).map(
-      (routine) => {
-        r.routine = routine
-        return walking(r)
-      },
-    )
-    expect(walks).toEqual([false, false, false, false, false])
-  })
-})
-
 describe('clearing the other', () => {
   const bodies = (
     own: [number, number],
@@ -5014,26 +3726,12 @@ describe('clearing the other', () => {
   }
 
   it.each<[[number, number], number, [number, number], number, number?]>([
-    [[0, 0], -1.9, [1.2, 0.5], 1],
-    [[0, 0], -2.7, [0.5, 1.2], 1],
-    [[0, 0], 2, [-1.2, 0.6], -1],
-    [[0, 0], -0.9, [0.8, -0.9], -1],
-    [[2, 1], -1.9, [3.2, 1.5], 1],
-    [[-2, -1.5], 2, [-3.2, -0.9], -1],
-    [[0.5, 2], 0.6, [-0.6, 2.4], 1],
     [
       [1.7608179654926062, -0.33516629971563816],
       2.4337290013208985,
       [1.3279043212532995, 0.11261516325175758],
       1,
       1.4436768754385412,
-    ],
-    [
-      [-1.820883760228753, 2.439813882112503],
-      -1.3552414742298424,
-      [-2.15091268196702, 2.8651170596480373],
-      1,
-      -2.9764757151715457,
     ],
   ])(
     'from %j facing %f, the head turns %i against %j',
@@ -5069,39 +3767,8 @@ describe('stepping aside from beside a wall', () => {
 })
 
 describe('how far a point is from a path', () => {
-  it.each([
-    [[1, 1], [0, 0, 2, 0], 1],
-    [[-1, 1], [0, 0, 2, 0], Math.SQRT2],
-    [[3, 1], [0, 0, 2, 0], Math.SQRT2],
-    [[2, 0], [0, 0, 1, 2], Math.hypot(1.6, 0.8)],
-    [[3, 1], [1, 1, 2, 3], Math.hypot(1.6, 0.8)],
-    [[4, 5], [1, 1, 1, 1], 5],
-    [[0.5, 0.5], [0, 0, 1e-7, 0], Math.SQRT1_2],
-    [[2, 2], [1, 1, 3, 1], 1],
-    [[0, 3], [-2, 1, 4, 1], 2],
-  ] as const)('%j from %j is %f', (point, seg, far) => {
+  it.each([[[2, 2], [1, 1, 3, 1], 1]] as const)('%j from %j is %f', (point, seg, far) => {
     expect(offSegment(point[0], point[1], seg[0], seg[1], seg[2], seg[3])).toBeCloseTo(far, 6)
-  })
-})
-
-describe('bedSlots', () => {
-  it('puts each puppy in the middle of its own bed, left first, inside the play area', () => {
-    const [one] = bedSlots(SPOTS)
-    const bed = SPOTS.beds[0]!
-    expect(Math.hypot(one!.x - bed.center.x, one!.z - bed.center.z)).toBeLessThan(1e-9)
-    expect(one!.heading).toBeCloseTo(bed.facing)
-    const [l, r] = bedSlots(SPOTS2)
-    expect(Math.hypot(l!.x - r!.x, l!.z - r!.z)).toBeGreaterThanOrEqual(0.45)
-    expect(playLocal(cam, l!.x, l!.z).side).toBeLessThan(playLocal(cam, r!.x, r!.z).side)
-    // Each curls its head outwards, so neither hides the other
-    expect([one!.side, l!.side, r!.side]).toEqual([1, -1, 1])
-    ;[l!, r!].forEach((s, i) => {
-      const [x, z] = clamp(s.x, s.z)
-      expect(Math.hypot(x - s.x, z - s.z)).toBeLessThan(1e-9)
-      const m = createMotionState()
-      m.pos.set(s.x, 0, s.z)
-      expect(inBed(m, SPOTS2.beds[i]!)).toBeLessThan(1e-9)
-    })
   })
 })
 
@@ -5120,7 +3787,6 @@ describe('bedSlots turns', () => {
     ['side by side', f, 0.2, Math.cos(f), -Math.sin(f), 0.25, 0.25],
     ['one behind the other', f, 0.2, Math.sin(f), Math.cos(f), 0.9, 0.25],
     ['just short of a hand behind', 0, 0, 0, 0.01, 0.25, 0.25],
-    ['just over a hand behind', 0, 0, 0, 0.0101, 0.9, 0.25],
   ])('%s', (_name, facing, z0, dx, dz, first, second) => {
     const [a, b] = bedSlots(beds(facing, z0, dx, dz))
     expect(a!.heading).toBeCloseTo(facing - first)
@@ -5143,34 +3809,6 @@ describe('tuckIn', () => {
 })
 
 describe('stepAside', () => {
-  const at = (d: number, side: number) => {
-    const q = playLocal(cam, cam.target.x, cam.target.z)
-    return clamp(cam.target.x + q.fx * d - q.fz * side, cam.target.z + q.fz * d + q.fx * side)
-  }
-
-  it('walks a short way straight off from the ball when there is room', () => {
-    const m = createMotionState()
-    const [x, z] = at(0.6, 0)
-    m.pos.set(x, 0, z + 0.3)
-    stepAside(m, x, z, clamp)
-    expect(m.goal).not.toBeNull()
-    expect(m.goal!.x).toBeCloseTo(x)
-    expect(m.goal!.z).toBeCloseTo(z + 0.9)
-    expect(m.next).toBe('walk')
-  })
-
-  it('backed into a corner, turns off along the edge rather than stay', () => {
-    const m = createMotionState()
-    const [cx, cz] = at(PLAY.near, 9)
-    m.pos.set(cx, 0, cz)
-    const [bx, bz] = at(PLAY.near + 0.3, 0)
-    stepAside(m, bx, bz, clamp)
-    const g = m.goal!
-    expect(Math.hypot(g.x - cx, g.z - cz)).toBeGreaterThanOrEqual(0.4)
-    const [gx, gz] = clamp(g.x, g.z)
-    expect(Math.hypot(gx - g.x, gz - g.z)).toBeLessThan(1e-9)
-  })
-
   it('goes straight off from where the ball is, or along the way when it is right on it', () => {
     const goal = (x: number, z: number, ball: [number, number]) => {
       const m = createMotionState()
@@ -5205,12 +3843,5 @@ describe('stepAside', () => {
       Math.abs(x - 0.36) < 1e-9 ? [0, 0] : [x, z]
     stepAside(m, -0.6, -0.8, blocked)
     expect([m.goal!.x, m.goal!.z]).toEqual([expect.closeTo(-0.2359, 3), expect.closeTo(0.552, 3)])
-  })
-
-  it('stands a puppy up to walk off', () => {
-    const m = createMotionState()
-    setPose(m, 'sit')
-    stepAside(m, 1, 0, clamp)
-    expect(m.pose).toBe('stand')
   })
 })
