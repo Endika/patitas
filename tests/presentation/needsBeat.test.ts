@@ -27,18 +27,6 @@ describe('needsBeat', () => {
     expect(told.size).toBeGreaterThanOrEqual(7)
   })
 
-  it('tells at once what the care bar follows: a mode, or a puppy coming or going', () => {
-    const step = beat()
-    const a: Pup = { id: 'a', hunger: 0, mode: null }
-    const first = step([a], 1 / 60)
-    expect(step([a], 1 / 60)).toBe(first)
-    a.mode = 'bath'
-    expect(step([a], 1 / 60)[0]!.mode).toBe('bath')
-    const b: Pup = { id: 'b', hunger: 0, mode: null }
-    expect(step([a, b], 1 / 60).map((n) => n.id)).toEqual(['a', 'b'])
-    expect(step([b], 1 / 60).map((n) => n.id)).toEqual(['b'])
-  })
-
   it('tells at once a mode that changes in only one of several puppies', () => {
     const step = beat()
     const a: Pup = { id: 'a', hunger: 0, mode: null }

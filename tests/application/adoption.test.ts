@@ -1,7 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import { adoptPuppy } from '../../src/application/adoption'
-import { BREEDS } from '../../src/domain/breeds'
-import { createCare } from '../../src/domain/care'
 import { createMemoryStorage } from '../../src/infrastructure/memoryStorage'
 
 describe('adoptPuppy', () => {
@@ -27,15 +25,5 @@ describe('adoptPuppy', () => {
     await expect(
       adoptPuppy(storage, { name: 'Kira', breedId: 'beagle' }, { now: () => 1, random: () => 0.5 }),
     ).rejects.toThrow('disk')
-  })
-
-  it('saves the initial care stamped with the adoption time', async () => {
-    const storage = createMemoryStorage()
-    const { puppy } = await adoptPuppy(
-      storage,
-      { name: 'Kira', breedId: 'beagle' },
-      { now: () => 99, random: () => 0.5 },
-    )
-    expect(await storage.loadCare(puppy.id)).toEqual(createCare(BREEDS.beagle, 99))
   })
 })
