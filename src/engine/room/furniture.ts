@@ -222,6 +222,7 @@ export const WALK_CLEARANCE = 0.3 + 0.17
 export function walkRound(circles: readonly Circle[]): Circle[][] {
   const group = circles.map((_, i) => i)
   const root = (i: number): number => (group[i] === i ? i : (group[i] = root(group[i]!)))
+  // Stryker disable next-line EqualityOperator: one past the last has no pair after it
   for (let i = 0; i < circles.length; i++)
     for (let j = i + 1; j < circles.length; j++) {
       const a = circles[i]!,
@@ -240,6 +241,7 @@ export function walkRound(circles: readonly Circle[]): Circle[][] {
  * Every piece's walk groups, and last the ones for walking anywhere else, leaving out the pieces
  * at the indices in `out` (as `pieces` orders them) besides the one walked to.
  */
+// Stryker disable next-line ArrayDeclaration: a filled default holds no index, so it leaves out nothing either
 function walkLists(spots: Spots, out: number[] = []): Circle[][][] {
   const all = furnitureObstacles(spots),
     kept = (k: number) => all.filter((_, i) => i !== k && !out.includes(i))
