@@ -717,6 +717,7 @@ const way = new THREE.Vector3(),
 const MOVING_KEY = { x: Infinity, z: Infinity }
 
 /** How a group of pieces lies across the way: see `spanOf`. */
+// Stryker disable next-line ObjectLiteral,UnaryOperator: `spanOf` sets every field before it is read
 const span = { near: Infinity, plus: -Infinity, minus: -Infinity, plusT: 0, minusT: 0 }
 
 /**
