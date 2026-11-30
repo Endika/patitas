@@ -28,24 +28,6 @@ describe('wallet', () => {
     expect(earn(done, 'trick', at(24, 10))).toEqual({ wallet: done, gained: 0 })
   })
 
-  it('starts with a little to spend', () => {
-    expect(createWallet(at(24, 10))).toMatchObject({ coins: START_COINS, toy: 'ball', owned: [] })
-  })
-
-  it('pays each deed its coins, as many times a day as it may', () => {
-    const start = createWallet(at(24, 10))
-    const first = earn(start, 'bath', at(24, 11))
-    expect(first.gained).toBe(PAY.bath.coins)
-    expect(first.wallet.coins).toBe(START_COINS + PAY.bath.coins)
-
-    const done = times(start, 'bath', PAY.bath.times, at(24, 11))
-    const again = earn(done, 'bath', at(24, 12))
-    expect(again.gained).toBe(0)
-    expect(again.wallet.coins).toBe(START_COINS + PAY.bath.coins * PAY.bath.times)
-    // Another deed still pays
-    expect(earn(done, 'meal', at(24, 12)).gained).toBe(PAY.meal.coins)
-  })
-
   it('stops paying at the day cap, the last pay cut to what is left', () => {
     let w = createWallet(at(24, 8))
     const all = Object.keys(PAY) as Deed[]

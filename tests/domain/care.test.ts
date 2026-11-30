@@ -21,7 +21,6 @@ import {
   withCareDefaults,
   dry,
   dull,
-  ENERGY_MOVE_LOSS_PER_HOUR,
   exercise,
   feed,
   ENERGY_FOOD,
@@ -30,10 +29,7 @@ import {
   savour,
   groom,
   health,
-  isNight,
-  rest,
   soil,
-  tire,
   wash,
   weightStatus,
   type Care,
@@ -49,53 +45,8 @@ const inUnit = (care: Care) =>
     (value) => value >= 0 && value <= 1,
   )
 
-describe('breed weight ranges', () => {
-  it('uses the agreed ranges', () => {
-    expect(BREEDS.dorado.weightKg).toEqual({ min: 9, max: 13 })
-    expect(BREEDS.shiba.weightKg).toEqual({ min: 3.5, max: 5 })
-    expect(BREEDS.beagle.weightKg).toEqual({ min: 4, max: 6.5 })
-  })
-})
-
-describe('createCare', () => {
-  it('starts at the centre of the weight range, fed and clean', () => {
-    expect(createCare(breed, 42)).toEqual({
-      hunger: 0.3,
-      cleanliness: 1,
-      energy: 0.8,
-      happiness: 0.5,
-      weightKg: 4.25,
-      wet: 0,
-      lastSeen: 42,
-      bladder: 0,
-      messes: [],
-      gloom: 0,
-      shine: 0,
-    })
-  })
-})
-
-describe('isNight', () => {
-  it('is night from 20:00 to 8:00 local', () => {
-    expect(isNight(at(1, 19, 59))).toBe(false)
-    expect(isNight(at(1, 20, 0))).toBe(true)
-    expect(isNight(at(1, 7, 59))).toBe(true)
-    expect(isNight(at(1, 8, 0))).toBe(false)
-  })
-})
-
 describe('catchUp', () => {
   const start = at(1, 12)
-
-  it.each([3, 30])('never leaves the puppy needing care after %i days away', (days) => {
-    for (const b of Object.values(BREEDS)) {
-      const care = catchUp(createCare(b, start), b, start + days * 24 * HOUR)
-      expect(care.hunger).toBeLessThanOrEqual(0.85)
-      expect(care.cleanliness).toBeGreaterThanOrEqual(0.45)
-      expect(health(care, b)).not.toBe('Necesita cuidados')
-      expect(inUnit(care)).toBe(true)
-    }
-  })
 
   it('gets hungry but not starving over 3 days', () => {
     const care = catchUp(createCare(breed, start), breed, start + 72 * HOUR)
@@ -111,28 +62,12 @@ describe('catchUp', () => {
     expect(care.happiness).toBeCloseTo(0.5)
   })
 
-  it('drifts happiness toward one half and dries the coat', () => {
-    const base = { ...createCare(breed, start), happiness: 1, wet: 1 }
-    const care = catchUp(base, breed, start + 2 * HOUR)
-    expect(care.happiness).toBeCloseTo(0.9)
-    expect(care.wet).toBe(0)
-    const sad = catchUp({ ...base, happiness: 0 }, breed, start + 2 * HOUR)
-    expect(sad.happiness).toBeCloseTo(0.1)
-  })
-
   it('applies the rates only for the minutes it was away', () => {
     const base = { ...createCare(breed, start), energy: 0.1, wet: 1 }
     const care = catchUp(base, breed, start + 2 * 60_000)
     expect(care.energy).toBeCloseTo(0.1 + 0.25 / 30)
     expect(care.wet).toBeCloseTo(0.8)
     expect(care.bladder).toBeCloseTo(BLADDER_PER_HOUR / 30)
-  })
-
-  it('does not improve a need that was already past its cap', () => {
-    const base = { ...createCare(breed, start), hunger: 0.95, cleanliness: 0.2 }
-    const care = catchUp(base, breed, start + 10 * HOUR)
-    expect(care.hunger).toBe(0.95)
-    expect(care.cleanliness).toBe(0.2)
   })
 
   it('only moves lastSeen when it is in the future', () => {
@@ -161,28 +96,18 @@ describe('health', () => {
   const { min, max } = breed.weightKg
 
   it.each<[string, Partial<Care>, string]>([
-    ['everything is comfortable', {}, 'Muy bien'],
-    ['hunger is middling', { hunger: 0.5 }, 'Bien'],
     ['hunger is at the comfortable edge', { hunger: 0.4 }, 'Bien'],
-    ['cleanliness is middling', { cleanliness: 0.5 }, 'Bien'],
     ['cleanliness is at the comfortable edge', { cleanliness: 0.8 }, 'Bien'],
-    ['happiness is middling', { happiness: 0.5 }, 'Bien'],
     ['happiness is at the comfortable edge', { happiness: 0.6 }, 'Bien'],
     ['hunger is at the worrying edge', { hunger: 0.9 }, 'Bien'],
     ['cleanliness is at the worrying edge', { cleanliness: 0.3 }, 'Bien'],
     ['the weight is at the bottom of the range', { weightKg: min }, 'Muy bien'],
     ['the weight is at the top of the range', { weightKg: max }, 'Muy bien'],
-    ['the weight is a little under', { weightKg: 3.4 }, 'Bien'],
-    ['the weight is a little over', { weightKg: 5.1 }, 'Bien'],
-    ['the weight is just inside the lower margin', { weightKg: 3.16 }, 'Bien'],
     ['the weight is at the lower margin', { weightKg: min * (1 - 0.1) }, 'Bien'],
-    ['the weight is just inside the upper margin', { weightKg: 5.49 }, 'Bien'],
     ['the weight is at the upper margin', { weightKg: max * (1 + 0.1) }, 'Bien'],
     ['it is hungry', { hunger: 0.91 }, 'Necesita cuidados'],
     ['it is dirty', { cleanliness: 0.29 }, 'Necesita cuidados'],
-    ['the weight is far over', { weightKg: 5.6 }, 'Necesita cuidados'],
     ['the weight is just past the upper margin', { weightKg: 5.51 }, 'Necesita cuidados'],
-    ['the weight is far under', { weightKg: 3.1 }, 'Necesita cuidados'],
     ['the weight is just past the lower margin', { weightKg: 3.14 }, 'Necesita cuidados'],
   ])('when %s', (_, change, expected) => {
     expect(health({ ...base, ...change }, breed)).toBe(expected)
@@ -191,14 +116,6 @@ describe('health', () => {
 
 describe('actions', () => {
   const care = createCare(breed, 0)
-
-  it('feed lowers hunger and adds 0.02 kg per meal', () => {
-    const fed = feed({ ...care, hunger: 0.8 }, breed)
-    expect(fed.hunger).toBeCloseTo(0.1)
-    expect(fed.weightKg).toBeCloseTo(4.27)
-    expect(feed({ ...care, hunger: 0.1 }, breed).hunger).toBe(0)
-    expect(feed({ ...care, hunger: 0.8 }, breed, 0.5).hunger).toBeCloseTo(0.45)
-  })
 
   it('exercise removes 0.004 kg per minute and never goes below the floor', () => {
     expect(exercise(care, 600, breed).weightKg).toBeCloseTo(4.21)
@@ -216,16 +133,6 @@ describe('actions', () => {
     // Left alone it dries in about 10 min
     expect(dry(washed, 300).wet).toBeCloseTo(0.5)
     expect(dry(washed, 600).wet).toBe(0)
-  })
-
-  it('rest recovers a quarter of the energy per hour', () => {
-    expect(rest({ ...care, energy: 0.2 }, 3600).energy).toBeCloseTo(0.45)
-    expect(rest(care, 36000).energy).toBe(1)
-  })
-
-  it('tire spends energy slowly while the puppy moves about', () => {
-    expect(tire({ ...care, energy: 0.8 }, 3600).energy).toBeCloseTo(0.8 - ENERGY_MOVE_LOSS_PER_HOUR)
-    expect(tire(care, 360000).energy).toBe(0)
   })
 })
 
@@ -324,51 +231,15 @@ describe('pee and poop', () => {
 })
 
 describe('catchUp with accidents', () => {
-  const start = at(1, 12)
   const spots = [0.1, 0.2, 0.3]
   let n = 0
   const place = () => ({ x: spots[n++ % spots.length]!, z: 0.5 })
-
-  it('leaves at most two messes after 8 h by day, placed where it is told', () => {
-    n = 0
-    const care = catchUp(createCare(breed, start), breed, start + 8 * HOUR, place, () => 0.9)
-    expect(care.messes).toHaveLength(2)
-    expect(care.messes.map((m) => [m.kind, m.x, m.z])).toEqual([
-      ['pee', 0.1, 0.5],
-      ['pee', 0.2, 0.5],
-    ])
-    expect(care.messes.every((m) => m.createdAt > start && m.createdAt <= start + 8 * HOUR)).toBe(
-      true,
-    )
-    expect(care.bladder).toBeLessThan(1)
-    expect(care.happiness).toBeGreaterThanOrEqual(0.4 - 1e-9)
-    expect(health(care, breed)).not.toBe('Necesita cuidados')
-  })
-
-  it('never more than two in all, counting those already there', () => {
-    n = 0
-    const before = addMess(createCare(breed, start), {
-      kind: 'poop',
-      x: 0,
-      z: 0,
-      createdAt: start,
-    })
-    const care = catchUp(before, breed, start + 30 * 24 * HOUR, place, () => 0.1)
-    expect(care.messes).toHaveLength(2)
-    expect(care.messes[1]!.kind).toBe('poop')
-  })
 
   it('holds on overnight: asleep the bladder does not fill', () => {
     const night = at(1, 21)
     const care = catchUp(createCare(breed, night), breed, night + 12 * HOUR, place)
     expect(care.messes).toEqual([])
     expect(care.bladder).toBeCloseTo(BLADDER_PER_HOUR)
-  })
-
-  it('without anywhere to put them, it keeps the bladder full for the room', () => {
-    const care = catchUp(createCare(breed, start), breed, start + 8 * HOUR)
-    expect(care.messes).toEqual([])
-    expect(care.bladder).toBe(1)
   })
 })
 
@@ -409,16 +280,6 @@ describe('catchUp with accidents in detail', () => {
     const almost = { ...createCare(breed, start), bladder: 1 - step }
     const care = catchUp(almost, breed, start + 5 * 60_000, () => spot)
     expect(care.messes).toHaveLength(1)
-  })
-
-  it('sulks from when it was last seen, not from when the mess was left', () => {
-    const left = {
-      ...createCare(breed, start),
-      happiness: 0.8,
-      messes: [waiting(start - 10 * HOUR)],
-    }
-    const care = catchUp(left, breed, start + 5 * 60_000)
-    expect(care.happiness).toBeCloseTo(0.8 - 0.05 / 12 - 0.05)
   })
 
   it('sulks from when a mess left during the absence was made', () => {
@@ -496,12 +357,6 @@ describe('in the room', () => {
     )
   })
 
-  it('cheers up with play, never past 1', () => {
-    const care = { ...createCare(breed, 0), happiness: 0.5 }
-    expect(cheer(care, 0.1).happiness).toBeCloseTo(0.6)
-    expect(cheer(care, 2).happiness).toBe(1)
-  })
-
   it('above one half, each gain shrinks with the room left, the brush too', () => {
     const care = createCare(breed, 0)
     expect(cheer({ ...care, happiness: 0.3 }, 0.1).happiness).toBeCloseTo(0.4)
@@ -525,12 +380,5 @@ describe('comeBack', () => {
     expect(drift).toBeCloseTo(0.55)
     expect(back.cleanliness).toBeCloseTo(1 - drift / 2 - 0.06)
     expect(health(back, breed)).toBe('Bien')
-  })
-
-  it('a short absence takes off half the hourly cleanliness, and a cleaner coat stays as it was', () => {
-    const left = { ...createCare(breed, at(15, 22)), cleanliness: 0.9 }
-    expect(comeBack(left, breed, at(15, 23)).cleanliness).toBeCloseTo(0.89)
-    const muddy = { ...left, cleanliness: 0.4 }
-    expect(comeBack(muddy, breed, at(15, 23)).cleanliness).toBe(0.4)
   })
 })

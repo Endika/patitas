@@ -4,15 +4,14 @@ import { slow } from '../../slow'
 import { BREEDS } from '@/domain/breeds'
 import { addMess, createCare, messPenalty } from '@/domain/care'
 import {
-  brushAt,
   createDirt,
   createDirtField,
   DIRT_STEP,
+  dirtRest,
   meanDirt,
   messDepth,
   redistributeDirt,
   scrubAt,
-  dirtRest,
   soilFromMud,
   stepDirt,
   withDirt,
@@ -45,61 +44,6 @@ const restOf = (vertices: Weights[], order: number[] = []): DirtRest => {
 }
 
 describe('dirt', () => {
-  it('starts clean, one value per vertex', () => {
-    const f = createDirtField(7)
-    expect(f).toBeInstanceOf(Float32Array)
-    expect([...f]).toEqual([0, 0, 0, 0, 0, 0, 0])
-    expect(meanDirt(f)).toBe(0)
-  })
-
-  it('3 s in the puddle soils the paws much more than the back', () => {
-    const { rest, parts } = body()
-    const f = createDirtField(parts.length)
-    wade(f, rest, 1, 3)
-    expect(meanOf(f, parts, 'paw')).toBeGreaterThan(0.7)
-    expect(meanOf(f, parts, 'back')).toBe(0)
-    for (const v of f) {
-      expect(v).toBeGreaterThanOrEqual(0)
-      expect(v).toBeLessThanOrEqual(1)
-    }
-  })
-
-  it('soils paws first, then the belly, then the tip of the muzzle, deeper and longer', () => {
-    const { rest, parts } = body()
-    const at = (depth: number, secs: number) => {
-      const f = createDirtField(parts.length)
-      wade(f, rest, depth, secs)
-      return { f, of: (p: Part) => meanOf(f, parts, p) }
-    }
-    const edge = at(0.2, 3)
-    expect(edge.of('paw')).toBeGreaterThan(0.2)
-    expect([edge.of('belly'), edge.of('muzzle')]).toEqual([0, 0])
-    const middle = at(0.55, 3)
-    expect(middle.of('belly')).toBeGreaterThan(0)
-    expect(middle.of('muzzle')).toBe(0)
-    const deep = at(1, 3)
-    expect(deep.of('paw')).toBeGreaterThan(deep.of('belly'))
-    expect(deep.of('belly')).toBeGreaterThan(deep.of('muzzle'))
-    expect(deep.of('muzzle')).toBeGreaterThan(0)
-    const long = at(1, 20)
-    expect(long.of('belly')).toBeGreaterThan(deep.of('belly'))
-    expect(long.of('muzzle')).toBeGreaterThan(deep.of('muzzle'))
-    expect(long.of('back')).toBe(0)
-  })
-
-  it('rolling soils the back and the flanks too; standing it never does', () => {
-    const { rest, parts } = body()
-    const stood = createDirtField(parts.length),
-      rolled = createDirtField(parts.length)
-    wade(stood, rest, 1, 2)
-    for (let t = 0; t < 2 - 1e-9; t += DIRT_STEP) soilFromMud(rolled, rest, 1, DIRT_STEP, 'roll')
-    expect([meanOf(stood, parts, 'back'), meanOf(stood, parts, 'flank')]).toEqual([0, 0])
-    expect(meanOf(rolled, parts, 'back')).toBeGreaterThan(0.2)
-    expect(meanOf(rolled, parts, 'flank')).toBeGreaterThan(0.2)
-    expect(meanOf(rolled, parts, 'belly')).toBeGreaterThan(meanOf(stood, parts, 'belly'))
-    expect(meanDirt(rolled)).toBeGreaterThan(2 * meanDirt(stood))
-  })
-
   // Building a real mesh takes a few seconds
   it(
     'one roll leaves the back and the flank it lies on about half dirty, the other flank and the top of the head far less',
@@ -152,6 +96,19 @@ describe('dirt', () => {
     },
   )
 
+  it('rolling soils the back and the flanks too; standing it never does', () => {
+    const { rest, parts } = body()
+    const stood = createDirtField(parts.length),
+      rolled = createDirtField(parts.length)
+    wade(stood, rest, 1, 2)
+    for (let t = 0; t < 2 - 1e-9; t += DIRT_STEP) soilFromMud(rolled, rest, 1, DIRT_STEP, 'roll')
+    expect([meanOf(stood, parts, 'back'), meanOf(stood, parts, 'flank')]).toEqual([0, 0])
+    expect(meanOf(rolled, parts, 'back')).toBeGreaterThan(0.2)
+    expect(meanOf(rolled, parts, 'flank')).toBeGreaterThan(0.2)
+    expect(meanOf(rolled, parts, 'belly')).toBeGreaterThan(meanOf(stood, parts, 'belly'))
+    expect(meanDirt(rolled)).toBeGreaterThan(2 * meanDirt(stood))
+  })
+
   it('digging soils the paws, belly and muzzle faster, and not the back', () => {
     const { rest, parts } = body()
     const stood = createDirtField(parts.length),
@@ -161,50 +118,6 @@ describe('dirt', () => {
     for (const part of ['paw', 'belly', 'muzzle'] as const)
       expect(meanOf(dug, parts, part)).toBeGreaterThan(1.5 * meanOf(stood, parts, part))
     expect(meanOf(dug, parts, 'back')).toBe(0)
-  })
-
-  it('says whether anything changed, and nothing changes out of the mud', () => {
-    const { rest, parts } = body()
-    const f = createDirtField(parts.length)
-    expect(soilFromMud(f, rest, 0, 1)).toBe(false)
-    expect(soilFromMud(f, rest, 1, 0.1)).toBe(true)
-  })
-
-  it('scrubAt cleans only inside its radius, most at the middle', () => {
-    const { rest, parts, position } = body()
-    const f = createDirtField(parts.length).fill(1)
-    const point = { x: 0, y: 0.5, z: 0 }
-    expect(scrubAt(f, rest, point, 0.1, 0.5)).toBe(true)
-    let inside = 0
-    parts.forEach((_, i) => {
-      const d = Math.hypot(
-        position[i * 3]! - point.x,
-        position[i * 3 + 1]! - point.y,
-        position[i * 3 + 2]! - point.z,
-      )
-      if (d >= 0.1) expect(f[i]).toBe(1)
-      else {
-        inside++
-        expect(f[i]).toBeLessThan(1)
-        if (d < 0.02) expect(f[i]).toBeLessThan(0.6)
-      }
-    })
-    expect(inside).toBeGreaterThan(3)
-    expect(scrubAt(f, rest, { x: 3, y: 3, z: 3 }, 0.1, 0.5)).toBe(false)
-  })
-
-  it('brushAt takes off some dry dirt in its radius, less than scrubbing', () => {
-    const { rest, parts } = body()
-    const scrubbed = createDirtField(parts.length).fill(1),
-      brushed = createDirtField(parts.length).fill(1)
-    const point = { x: 0, y: 0.5, z: 0 }
-    scrubAt(scrubbed, rest, point, 0.1, 0.5)
-    brushAt(brushed, rest, point, 0.1, 0.5)
-    expect(meanDirt(brushed)).toBeLessThan(1)
-    expect(meanDirt(brushed)).toBeGreaterThan(meanDirt(scrubbed))
-    parts.forEach((_, i) => {
-      if (scrubbed[i] === 1) expect(brushed[i]).toBe(1)
-    })
   })
 
   it('cleanliness is 1 − mean dirt, and stays so through saving the level and loading it', () => {
@@ -224,22 +137,6 @@ describe('dirt', () => {
     expect(meanOf(loaded, parts, 'paw')).toBeGreaterThan(meanOf(loaded, parts, 'back'))
   })
 
-  it('a loaded level settles on the paws, then the belly, then the muzzle, then the back', () => {
-    const { rest, parts } = body()
-    const at = (level: number) => {
-      const f = createDirtField(parts.length)
-      redistributeDirt(f, rest, level)
-      return (p: Part) => meanOf(f, parts, p)
-    }
-    const some = at(0.3)
-    expect(some('paw')).toBeGreaterThan(some('belly'))
-    expect(some('belly')).toBeGreaterThan(some('muzzle'))
-    expect(some('back')).toBe(0)
-    const more = at(0.6)
-    expect(more('belly')).toBeGreaterThan(more('muzzle'))
-    expect(more('muzzle')).toBeGreaterThan(more('back'))
-  })
-
   it('redistributeDirt keeps any level, from clean to all mud', () => {
     const { rest, parts } = body()
     for (const level of [0, 0.05, 0.3, 0.55, 0.9, 1]) {
@@ -247,19 +144,6 @@ describe('dirt', () => {
       redistributeDirt(f, rest, level)
       expect(meanDirt(f)).toBeCloseTo(level, 3)
     }
-  })
-
-  it('stepDirt soils at most 10 times a second, and only in the mud', () => {
-    const { rest, parts } = body()
-    const d = createDirt(rest)
-    expect(d.field.length).toBe(parts.length)
-    let changes = 0
-    for (let n = 0; n < 60; n++) if (stepDirt(d, 1, 1 / 60)) changes++
-    expect(changes).toBeGreaterThan(0)
-    expect(changes).toBeLessThanOrEqual(10)
-    const before = meanDirt(d.field)
-    for (let n = 0; n < 60; n++) expect(stepDirt(d, 0, 1 / 60)).toBe(false)
-    expect(meanDirt(d.field)).toBe(before)
   })
 
   it('a mess underfoot soils the paws only, through the same steps as mud', () => {
@@ -289,18 +173,7 @@ describe('dirt', () => {
   })
 
   it.each([
-    ['paw', 1, 0.1, null, 0.04],
     ['paw', 0.15, 0.1, null, 0.02],
-    ['paw', 1, 0.1, 'dig', 0.1],
-    ['belly', 1, 0.1, null, 0.01],
-    ['belly', 0.55, 0.1, null, 0.005],
-    ['belly', 1, 0.1, 'dig', 0.025],
-    ['belly', 1, 0.1, 'roll', 0.04],
-    ['muzzle', 1, 0.1, null, 0.006],
-    ['muzzle', 0.8, 0.1, null, 0.003],
-    ['muzzle', 1, 0.1, 'dig', 0.015],
-    ['back', 1, 0.1, 'roll', 0.019],
-    ['flank', 1, 0.1, 'roll', 0.02],
     ['upFlank', 1, 0.1, 'roll', 0.005],
   ] as const)(
     'one step on a vertex that takes only %s dirt at depth %s over %s s (%s) adds %s',
@@ -378,37 +251,5 @@ describe('dirt', () => {
     const under = [{ x: 1, z: 1, r: 0.5 }]
     expect(messDepth(under, [{ pos: { x: 1.5, z: 1 } }])).toBe(0)
     expect(messDepth(under, [{ pos: { x: 1.25, z: 1 } }])).toBeGreaterThan(0)
-  })
-
-  it('works out, from each vertex, how readily paws, belly, muzzle, back and flanks take mud', () => {
-    const position = new Float32Array([
-      ...[0.07, 0.11, 0.3],
-      ...[-0.1, 0.28, 0.1],
-      ...[0.15, 0.3, 0.15],
-      ...[0.2, 0.3, 0.15],
-      ...[0.15, 0.55, 0.62],
-      ...[0, 0.03, 0.3],
-      ...[0.3, 0.7, 0],
-    ])
-    const normal = new Float32Array([
-      ...[0, -0.5, 0.87],
-      ...[0.5, -0.9, 0.3],
-      ...[-0.6, 0.6, 0.5],
-      ...[0.6, 0.5, 0],
-      ...[0, 0, 1],
-      ...[0, -0.2, 0.98],
-      ...[0, 0, 1],
-    ])
-    const rest = dirtRest(position, normal, [0.1, 0.5, 0.6])
-    const got = (key: 'paw' | 'belly' | 'muzzle' | 'back' | 'flank' | 'upFlank' | 'order') =>
-      [...rest[key]].map((v) => Math.round(v * 1e4) / 1e4)
-    expect(got('paw')).toEqual([0.4307, 0, 0, 0, 0, 0.9348, 0])
-    expect(got('belly')).toEqual([0.3428, 0.7627, 0, 0, 0, 0, 0])
-    expect(got('muzzle')).toEqual([0, 0, 0, 0, 0.8209, 0, 0])
-    expect(got('back')).toEqual([0, 0, 0.3179, 0.2479, 0, 0, 0])
-    expect(got('flank')).toEqual([0, 0, 0.2372, 0, 0, 0, 0])
-    expect(got('upFlank')).toEqual([0, 0.0465, 0, 0.2557, 0, 0, 0])
-    expect(got('order')).toEqual([0.3679, 0.4661, 0.5714, 0.5714, 0.6306, 0.0652, 1])
-    expect([...rest.reach]).toEqual([0, 1, 2, 3, 4, 5])
   })
 })

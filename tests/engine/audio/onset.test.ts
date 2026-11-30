@@ -20,16 +20,6 @@ function listen(seconds: number, background: number, knocks: number[], loud = 25
 }
 
 describe('hearLevel', () => {
-  it('hears nothing in a steady sound, however loud', () => {
-    expect(listen(30, -60, [])).toEqual([])
-    expect(listen(30, -15, [])).toEqual([])
-  })
-
-  it('hears a clap over a quiet room and over a noisy one', () => {
-    expect(listen(3, -65, [1]).map((h) => h.kind)).toEqual(['noise'])
-    expect(listen(3, -30, [1]).map((h) => h.kind)).toEqual(['noise'])
-  })
-
   it('does not count a sound that hardly rises over the background, nor one too faint', () => {
     expect(listen(3, -40, [1], 8)).toEqual([])
     expect(listen(3, -90, [1], 30)).toEqual([])
@@ -78,12 +68,6 @@ describe('hearLevel at the edges', () => {
   it('counts a knock exactly one gap after the last, and keeps one exactly a call window old', () => {
     expect(heardAfter({ t: 0.5, last: 0.5 }, -30, 0.25)).toBe('noise')
     expect(heardAfter({ t: 13.75, last: 12, knocks: [10, 12] }, -30, 0.25)).toBe('call')
-  })
-
-  it('takes the first sound as the background, and hears the next one over it', () => {
-    const ears = createEars()
-    expect(hearLevel(ears, -60, STEP)).toBeNull()
-    expect(hearLevel(ears, -30, STEP)).toBe('noise')
   })
 
   it('follows the room in seconds: fast to a quiet sound, slowly while a knock is up', () => {

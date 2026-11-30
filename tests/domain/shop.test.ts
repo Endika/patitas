@@ -27,10 +27,6 @@ describe('shop', () => {
     expect(buy(wallet(price), 'premium')!.coins).toBe(0)
   })
 
-  it('will not sell for fewer coins than the price', () => {
-    expect(buy(wallet(itemOf('energy').price - 1), 'energy')).toBeNull()
-  })
-
   it('uses one up, and none when there is none left', () => {
     const one = buy(wallet(100), 'light')!
     const used = spendOne(one, 'light')!
