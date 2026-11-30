@@ -12,7 +12,6 @@ import {
   type LegState,
   type MotionState,
 } from '@/engine/motion/locomotion'
-import {} from '@/engine/motion/gaits'
 import { setPose, stepPoses } from '@/engine/motion/poses'
 
 const rigs = legRigs(anatomy(BREEDS.dorado))

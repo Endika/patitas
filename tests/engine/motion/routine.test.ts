@@ -55,7 +55,6 @@ import {
   type RoutePlaces,
   type RoutineState,
 } from '@/engine/motion/routine'
-import {} from '@/engine/puppy/dirt'
 import { anatomy } from '@/engine/puppy/anatomy'
 import { clampPlay, createCamera, fitCamera, PLAY, playHalf, playWorld } from '@/engine/room/camera'
 import { bodyOf, bodyShape, createBody } from '@/engine/room/bodies'
@@ -75,7 +74,6 @@ import {
 } from '@/engine/room/furniture'
 import { reachOf, type ClampTo } from '@/engine/room/apart'
 import { seeded } from '../seeded'
-import {} from '../puppy/standIn'
 
 const DT = 1 / 60
 const A = anatomy(BREEDS.shiba)
@@ -4048,4 +4046,23 @@ describe('stepAside', () => {
     stepAside(m, -0.6, -0.8, blocked)
     expect([m.goal!.x, m.goal!.z]).toEqual([expect.closeTo(-0.2359, 3), expect.closeTo(0.552, 3)])
   })
+})
+
+describe('away and out, as the other sees it', () => {
+  it.each(['sleeping', 'stretch', 'bathing', 'brushing', 'none'] as const)(
+    'counts itself and the other away for a greeting while %s',
+    (routine) => {
+      const { p } = frame(routine, () => {}, { peer: standing(1, 1, 0, routine) })
+      expect([p.r.wasAway, p.r.peerAway]).toEqual([routine !== 'none', routine !== 'none'])
+    },
+  )
+
+  it.each(['toMud', 'splashing', 'toGarden', 'relieving', 'none'] as const)(
+    'keeps following the other while it is %s',
+    (routine) => {
+      const bed = SPOTS.beds[0]!.center
+      const { p } = frame('following', () => {}, { peer: standing(bed.x, bed.z, 0, routine) })
+      expect(p.r.routine === 'following').toBe(routine !== 'none')
+    },
+  )
 })
