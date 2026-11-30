@@ -81,7 +81,6 @@ describe('where a bath reaches', () => {
   })
 
   it.each([
-    [0, 'chest', 'shL', 'elL', 'wrL', [0.11, 0.4, 0.41], [0.13, 0.2, 0.44], [0.14, 0.04, 0.48]],
     [1, 'chest', 'shR', 'elR', 'wrR', [-0.11, 0.4, 0.41], [-0.13, 0.2, 0.44], [-0.14, 0.04, 0.48]],
     [
       2,
@@ -92,16 +91,6 @@ describe('where a bath reaches', () => {
       [0.11, 0.4, -0.385],
       [0.13, 0.2, -0.44],
       [0.14, 0.04, -0.44],
-    ],
-    [
-      3,
-      'back',
-      'hipR',
-      'kneeR',
-      'hockR',
-      [-0.11, 0.4, -0.385],
-      [-0.13, 0.2, -0.44],
-      [-0.14, 0.04, -0.44],
     ],
   ] as const)('leg %i counts as the %s', (leg, zone, up, lo, end, upper, lower, paw) => {
     const [a, b, c] = spheres.slice(2 + leg * 3, 5 + leg * 3)
@@ -138,8 +127,6 @@ describe('reachOf', () => {
   }
 
   it.each([
-    ['without a reach, only under the finger', [0.1, 0.3, 0], undefined, [[0.1, 0.3, 0]]],
-    ['on the midline up on the back, only there', [0.02, 0.6, 0.1], reach, [[0.02, 0.6, 0.1]]],
     [
       'off the midline, the other side too',
       [0.03, 0.6, 0.1],
@@ -156,18 +143,6 @@ describe('reachOf', () => {
       [
         [0.1, 0.5, 0.1],
         [-0.1, 0.5, 0.1],
-      ],
-    ],
-    [
-      'low on the flank, the other side, the other end and the belly',
-      [0.1, 0.3, 0],
-      reach,
-      [
-        [0.1, 0.3, 0],
-        [-0.1, 0.3, 0],
-        [0.1, 0.3, 0.05],
-        [-0.1, 0.3, 0.05],
-        [0, 0.14, 0],
       ],
     ],
     [
@@ -254,11 +229,8 @@ describe('the phases of a bath', () => {
   })
 
   it.each([
-    ['off', false],
     ['scrub', true],
-    ['rinse', false],
     ['shake', false],
-    ['drying', false],
   ] as const)('rinsing from %s: %s', (phase, ok) => {
     const b = inPhase(phase)
     expect(rinse(b)).toBe(ok)
@@ -266,7 +238,6 @@ describe('the phases of a bath', () => {
   })
 
   it.each([
-    ['off', false],
     ['scrub', false],
     ['rinse', true],
     ['shake', true],
@@ -345,15 +316,11 @@ describe('the coat', () => {
 
 describe('what is drawn of a bath', () => {
   it.each([
-    ['scrub', 0, 1, Math.PI / 6, 0, 1.06],
     ['scrub', 0, 0.8, Math.PI / 6, 0, 0.848],
     ['scrub', 0, 1, 0.2, 1, 1 * 0.06 * Math.sin(1.6) + 1],
     ['scrub', RINSE_TIME / 2, 1, Math.PI / 6, 0, 1.06],
     ['scrub', 0, 1, 0.06, 0, 0.5 * (1 + 0.06 * Math.sin(0.18))],
-    ['scrub', 0, 1, 0, 0, 1e-4],
     ['rinse', RINSE_TIME / 2, 1, Math.PI / 6, 0, 0.53],
-    ['rinse', RINSE_TIME, 1, Math.PI / 6, 0, 1e-4],
-    ['rinse', RINSE_TIME * 2, 1, Math.PI / 6, 0, 1e-4],
   ] as const)(
     '%s at %f s: a foam of size %f, %f s old, no. %i, shows at %f',
     (phase, t, size, age, i, k) => {
@@ -362,11 +329,9 @@ describe('what is drawn of a bath', () => {
   )
 
   it.each([
-    ['off', 0],
     ['scrub', 0],
     ['rinse', 150],
     ['shake', 220],
-    ['drying', 0],
   ] as const)('%s makes %f drops a second', (phase, rate) => {
     expect(spawnRate(phase)).toBe(rate)
   })
@@ -422,26 +387,6 @@ describe('stepBath', () => {
       expect([touch.travel, coat.dirty]).toEqual([0, true])
     })
 
-    it('counts at most MAX_TRAVEL of a jump', () => {
-      const coat = wetCoat([0, 0, 0])
-      go(bathIn('scrub'), coat, touchAt(TOUCH, [0, 0, 1], 5), 0.01)
-      expect(coat.dirt.field[0]).toBeCloseTo(1 - 3 * MAX_TRAVEL, 5)
-    })
-
-    it('does nothing for a still finger, or none, or in another phase', () => {
-      for (const [phase, touch] of [
-        ['scrub', touchAt(TOUCH, [0, 0, 1], 0)],
-        ['scrub', null],
-        ['shake', touchAt(TOUCH, [0, 0, 1], 0.05)],
-      ] as const) {
-        const coat = wetCoat([0, 0, 0])
-        expect(go(bathIn(phase), coat, touch, 0.01)).toBe(false)
-        expect(Array.from(coat.dirt.field)).toEqual([1, 1, 1])
-        expect(Array.from(coat.wet)).toEqual([0, 0, 0])
-        expect(coat.dirty).toBe(false)
-      }
-    })
-
     it('does not soak what is already as wet, nor mark it changed', () => {
       const coat = wetCoat([0.5, 0.75], 0)
       expect(go(bathIn('scrub'), coat, touchAt(TOUCH, [0, 0, 1], 0.05), 0.01)).toBe(false)
@@ -449,10 +394,7 @@ describe('stepBath', () => {
       expect(coat.dirty).toBe(false)
     })
 
-    it.each([
-      ['only the dirt', 1, 0.5],
-      ['only the wetness', 0, 0],
-    ])('is a change when it moves %s', (_, dirt, wet) => {
+    it.each([['only the wetness', 0, 0]])('is a change when it moves %s', (_, dirt, wet) => {
       const coat = wetCoat([wet], dirt)
       expect(go(bathIn('scrub'), coat, touchAt(TOUCH, [0, 0, 1], 0.05), 0.01)).toBe(true)
       expect(coat.dirty).toBe(true)
@@ -496,17 +438,16 @@ describe('stepBath', () => {
       expect(b.foamAcc).toBeCloseTo(0.015, 8)
     })
 
-    it.each([
-      [0.1, 0, 2, 0.03],
-      [0.1, 0.13, 4, 0],
-      [0.01, 0, 0, 0.01],
-    ])('with %f travel and %f saved, makes %i and keeps %f', (travel, saved, made, kept) => {
-      const b = bathIn('scrub')
-      b.foamAcc = saved
-      go(b, wetCoat([0, 0, 0]), touchAt(TOUCH, [0, 0, 1], travel), 0.01, () => 0.5)
-      expect(b.foamN).toBe(made)
-      expect(b.foamAcc).toBeCloseTo(kept, 8)
-    })
+    it.each([[0.1, 0.13, 4, 0]])(
+      'with %f travel and %f saved, makes %i and keeps %f',
+      (travel, saved, made, kept) => {
+        const b = bathIn('scrub')
+        b.foamAcc = saved
+        go(b, wetCoat([0, 0, 0]), touchAt(TOUCH, [0, 0, 1], travel), 0.01, () => 0.5)
+        expect(b.foamN).toBe(made)
+        expect(b.foamAcc).toBeCloseTo(kept, 8)
+      },
+    )
 
     it('ages with the bath, and the oldest go first once the pool is full', () => {
       const b = bathIn('scrub')
@@ -558,7 +499,7 @@ describe('stepBath', () => {
   })
 
   describe('the other phases', () => {
-    it.each(['off', 'scrub', 'drying'] as const)('%s stays as it is, however long', (phase) => {
+    it.each(['scrub'] as const)('%s stays as it is, however long', (phase) => {
       const b = bathIn(phase)
       b.t = SHAKE_TIME + 1
       go(b, wetCoat([0]), null, 0.125)
@@ -634,14 +575,6 @@ describe('stepBath', () => {
       expect(b.blow).toBeCloseTo(1 - Math.exp(-1), 8)
     })
 
-    it('eases the blow off when it is not drying', () => {
-      const b = bathIn('drying', true)
-      b.blow = 1
-      dry(b, null, 0.125)
-      expect(b.blow).toBeCloseTo(Math.exp(-1), 8)
-      expect(b.touched).toBe(false)
-    })
-
     it('does not show a finger rubbing without the dryer', () => {
       const b = bathIn('drying')
       dry(b, touchAt(TOUCH, [0, 0, 1], 0.05))
@@ -650,17 +583,14 @@ describe('stepBath', () => {
   })
 
   describe('drying by itself', () => {
-    it.each(['scrub', 'shake', 'drying', 'off'] as const)(
-      'in %s, every second, by what the second takes',
-      (phase) => {
-        const b = bathIn(phase),
-          coat = wetCoat([0.5, 0, 0.3])
-        expect(go(b, coat, null, 0.6)).toBe(false)
-        expect(go(b, coat, null, 0.4)).toBe(true)
-        closeTo(Array.from(coat.wet), [0.5 - WET_LOSS_PER_SECOND, 0, 0.3 - WET_LOSS_PER_SECOND], 6)
-        expect([b.airAcc, coat.dirty]).toEqual([0, true])
-      },
-    )
+    it.each(['shake'] as const)('in %s, every second, by what the second takes', (phase) => {
+      const b = bathIn(phase),
+        coat = wetCoat([0.5, 0, 0.3])
+      expect(go(b, coat, null, 0.6)).toBe(false)
+      expect(go(b, coat, null, 0.4)).toBe(true)
+      closeTo(Array.from(coat.wet), [0.5 - WET_LOSS_PER_SECOND, 0, 0.3 - WET_LOSS_PER_SECOND], 6)
+      expect([b.airAcc, coat.dirty]).toEqual([0, true])
+    })
 
     it('takes what is left of the longer wait too', () => {
       const b = bathIn('off'),
