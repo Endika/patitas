@@ -262,9 +262,7 @@ function* bedRows(
   const want = 0.55 * half(BED_D) - ((puppies - 1) * BED_STEP) / 2
   const at = (d: number, side: number): Oval => ({ d, side, ...bed })
   if (puppies === 1) {
-    const s = Math.min(Math.max(want, left), right)
-    yield [at(BED_D, s)]
-    for (const s2 of range(left, right, 0.05)) yield [at(BED_D, s2)]
+    yield [at(BED_D, Math.min(Math.max(want, left), right))]
     return
   }
   // Stryker disable next-line EqualityOperator: the pair that just fits is the same pair either way, but only at the one aspect where it does
@@ -273,12 +271,10 @@ function* bedRows(
     yield [at(BED_D, s), at(BED_D, s + BED_STEP)]
   }
   // One in front of the other: as deep as it goes, as far right as its sleeper stays in frame
-  for (const s0 of [left, left + 0.05, left + 0.1])
-    for (const d of range(BED_D - 0.3, 0.2, -0.05)) {
-      const s1 = bedRight(bed, d, half, frame)
-      // Stryker disable next-line EqualityOperator: a second bed exactly as far right as the first never comes up
-      for (const s of [s1, s1 - 0.05, s1 - 0.1]) if (s >= s0) yield [at(BED_D, s0), at(d, s)]
-    }
+  for (const d of range(BED_D - 0.3, 0.2, -0.05)) {
+    const s1 = bedRight(bed, d, half, frame)
+    for (const s of [s1, s1 - 0.05, s1 - 0.1]) yield [at(BED_D, left), at(d, s)]
+  }
 }
 
 function bedsOk(beds: Oval[]) {
