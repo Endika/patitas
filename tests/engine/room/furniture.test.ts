@@ -681,6 +681,18 @@ describe('walkRound', () => {
     expect(WALK_CLEARANCE).toBeCloseTo(0.47)
   })
 
+  it.each([
+    ['exactly the clearance', 0, WALK_CLEARANCE, 2],
+    ['a little less, counting the radii', 0.1, 0.6, 1],
+  ])('with %s between two rims, makes %i walk groups', (_, r, x, n) => {
+    expect(
+      walkRound([
+        { x: 1, z: 1, r },
+        { x: 1 + x, z: 1, r },
+      ]),
+    ).toHaveLength(n)
+  })
+
   it('is worked out once per layout, for each piece walked to', () => {
     const spots = spotsFor(1, 2)
     expect(spots.walk).toHaveLength(spots.beds.length + spots.bowls.length + 2)
