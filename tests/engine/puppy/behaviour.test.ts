@@ -3,9 +3,10 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { BREEDS, type Persona } from '@/domain/breeds'
 import { createFetchState, type FetchTask } from '@/engine/motion/fetch'
-import { createMotionState, type BodyPose } from '@/engine/motion/locomotion'
+import { createMotionState, type BodyPose, type MotionState } from '@/engine/motion/locomotion'
 import { POSE_TIME, setPose, stepPoses } from '@/engine/motion/poses'
 import { anatomy, type ZoneId } from '@/engine/puppy/anatomy'
+import { sm } from '@/engine/puppy/sdf'
 import {
   behaviourRig,
   createBehaviourState,
@@ -16,6 +17,8 @@ import {
   LID_SHUT,
   LOW_LID,
   NECK_LEVEL,
+  type HintKey,
+  pickHint,
   POINTER_ATTENTION,
   movePet,
   puzzle,
@@ -72,12 +75,69 @@ function caress(zones: ZoneId[], secs: number): BehaviourState {
 }
 
 describe('stepBehaviour', () => {
+  it('starts the hind-leg scratch after a steady caress on the back', () => {
+    expect(caress(['back'], 0.9).scratch).toBeGreaterThan(0.5)
+  })
+
   it('treats back and belly as one caress, so alternating them keeps the scratch count', () => {
     expect(caress(['back', 'belly'], 0.9).scratch).toBeGreaterThan(0.5)
   })
 
   it('restarts the scratch count when the hand moves to another zone', () => {
     expect(caress(['back', 'chest'], 0.9).scratch).toBeLessThan(0.05)
+  })
+
+  it('sleeps curled up: lids shut, head turned onto the paws, tail round the body, slow breath', () => {
+    const run = (sleep: boolean) => {
+      const { rig, s, input } = world()
+      if (sleep) setPose(input.motion, 'sleep')
+      input.motion.sleepW = sleep ? 1 : 0
+      input.motion.fk = sleep ? 1 : 0
+      let lid = -Infinity
+      let pose = stepBehaviour(rig, s, input, DT, 0)
+      for (let f = 1; f <= 600; f++) {
+        input.now = f * DT
+        pose = stepBehaviour(rig, s, input, DT, input.now)
+        lid = Math.max(lid, pose.lid)
+      }
+      return { s, pose, lid }
+    }
+    const awake = run(false),
+      asleep = run(true)
+    expect(asleep.pose.lid).toBeCloseTo(LID_SHUT, 5)
+    expect(asleep.pose.jaw).toBeLessThan(0.01)
+    expect(asleep.pose.head[1] + asleep.pose.neck[1]).toBeGreaterThan(0.4)
+    expect(asleep.pose.head[0] + asleep.pose.neck[0]).toBeGreaterThan(0.3)
+    expect(asleep.pose.tail[0][1]).toBeGreaterThan(0.8)
+    expect(asleep.s.breath).toBeLessThan(awake.s.breath * 0.5)
+    expect(asleep.s.breath / 10).toBeCloseTo(0.7, 1)
+  })
+
+  it('eats with the head down, chewing at 3 Hz with the jaw up to 0.12', () => {
+    const { rig, s, input } = world()
+    input.routine = 'eating'
+    let lo = Infinity,
+      hi = -Infinity,
+      opens = 0,
+      was = 0,
+      down = Infinity
+    for (let f = 1; f <= 240; f++) {
+      input.now = f * DT
+      const pose = stepBehaviour(rig, s, input, DT, input.now)
+      if (f < 60) continue
+      lo = Math.min(lo, pose.jaw)
+      hi = Math.max(hi, pose.jaw)
+      if (pose.jaw > 0.06 && was <= 0.06) opens++
+      was = pose.jaw
+      down = Math.min(down, pose.head[0] + pose.neck[0])
+    }
+    expect(lo).toBeLessThan(0.015)
+    expect(hi).toBeGreaterThan(0.1)
+    expect(hi).toBeLessThanOrEqual(0.12)
+    // Three seconds of chewing at 3 Hz
+    expect(opens).toBeGreaterThanOrEqual(8)
+    expect(opens).toBeLessThanOrEqual(10)
+    expect(down).toBeGreaterThan(0.75)
   })
 
   it('rolling in it, it lies on its side and wriggles towards its back and down again', () => {
@@ -351,6 +411,40 @@ describe('petting', () => {
       expect(w.input.motion.poseT).toBeCloseTo(end, 9)
     },
   )
+
+  it.each([[0.7, 0]])('scratches only once the caress has lasted over 0.7 s (%f s)', (secs, on) => {
+    const w = calm()
+    startPet(w.s, 'back', POINT, 0)
+    w.input.petting = true
+    movePet(w.s, 'back', POINT, secs - 0.01, 0)
+    w.s.petStart = 0
+    stepAt(w, secs)
+    expect(w.s.scratch > 0 ? 1 : 0).toBe(on)
+  })
+
+  it('does not scratch while it moves, nor stroked elsewhere', () => {
+    const scratch = (zone: ZoneId, active: boolean) => {
+      const w = calm()
+      w.input.motion.active = active
+      startPet(w.s, zone, POINT, 0)
+      w.input.petting = true
+      movePet(w.s, zone, POINT, 1, 0)
+      w.s.petStart = 0
+      stepAt(w, 1)
+      return w.s.scratch
+    }
+    expect(scratch('back', false)).toBeGreaterThan(0)
+    expect(scratch('belly', false)).toBeGreaterThan(0)
+    expect(scratch('back', true)).toBe(0)
+    expect(scratch('chest', false)).toBe(0)
+  })
+
+  it('wiggles its rump with the scratch', () => {
+    const w = calm()
+    w.s.scratch = 1
+    const pose = stepAt(w, 0.5)
+    expect(pose.pelvis[2]).toBeCloseTo(Math.sin(0.5 * 0.5) * 0.012 + w.s.scratch * 0.06, 9)
+  })
 })
 
 describe('where it looks', () => {
@@ -783,6 +877,15 @@ describe('mood, breathing and wagging', () => {
     expect(breath(0.5)).toBeCloseTo(DT * (1.6 + 6.5 + (SLEEP.breath - 1.6 - 6.5) * 0.5), 9)
   })
 
+  it.each([0, 1])('rises and falls the chest with the breath, panting %f', (pant) => {
+    const w = calm()
+    w.s.pant = pant
+    w.s.happy = pant ? 0.9 : 0.3
+    w.s.breath = 1.2
+    const pose = run(w, 1)
+    expect(pose.chestDy).toBeCloseTo(Math.sin(w.s.breath) * (0.0035 - w.s.pant * 0.0015), 9)
+  })
+
   it.each([[0.5, 0.5, 0.95]])(
     'wags at mood %f and energy %f, %f times its beat',
     (happy, energy, scale) => {
@@ -881,6 +984,69 @@ describe('eyes and mouth', () => {
     expect(w.s.yawnEyes).toBe(0)
     expect(run(w, 60).jaw).toBeCloseTo(0, 3)
   })
+
+  it('opens its mouth and shuts its eyes as far as the yawn has come', () => {
+    const w = calm()
+    w.s.yawnT = 1.62 + DT
+    const pose = run(w, 1)
+    const wide = Math.sin(0.1 * Math.PI) ** 2
+    expect(w.s.yawnEyes).toBeCloseTo(wide * 0.85, 9)
+    expect(pose.jaw).toBeCloseTo(wide * 0.2 * (1 - Math.exp(-10 * DT)), 9)
+  })
+
+  it.each([[1 / 3, 0]])('eating at %f s, its jaw is closing on %f', (t, jaw) => {
+    const w = calm()
+    w.input.routine = 'eating'
+    expect(stepAt(w, t).jaw).toBeCloseTo(jaw * (1 - Math.exp(-60 * DT)), 9)
+  })
+
+  it('chatters waiting for the ball', () => {
+    const jaws = (task: FetchTask) => {
+      const w = calm(undefined, task)
+      return Array.from({ length: 60 }, () => run(w, 1).jaw)
+    }
+    expect(Math.max(...jaws('wait'))).toBeGreaterThan(0.025)
+    expect(Math.max(...jaws('wait'))).toBeLessThanOrEqual(0.04)
+    expect(Math.max(...jaws('free'))).toBe(0)
+  })
+
+  it.each([
+    ['holding the ball', (w: World) => (w.input.fetch.holding = true)],
+    ['grabbing it', (w: World) => (w.input.fetch.task = 'grab')],
+  ])('closes its mouth on the toy, %s', (_, set) => {
+    const w = calm()
+    set(w)
+    expect(run(w, 120).jaw).toBeCloseTo(0.12, 2)
+  })
+
+  it('pants with its tongue out, not holding the ball or eating', () => {
+    const tongue = (set: (w: World) => void) => {
+      const w = calm()
+      w.s.pant = 0.55
+      w.s.happy = 0.9
+      set(w)
+      const pose = run(w, 1)
+      return { pose, pant: w.s.pant, breath: w.s.breath }
+    }
+    const panting = tongue(() => {})
+    expect(panting.pose.tongue).toBeCloseTo(
+      sm(0.3, 0.8, panting.pant) * (0.88 + 0.12 * Math.sin(panting.breath)),
+      9,
+    )
+    expect(panting.pose.tongue).toBeGreaterThan(0.3)
+    expect(tongue((w) => (w.input.fetch.holding = true)).pose.tongue).toBe(0)
+    expect(tongue((w) => (w.input.routine = 'eating')).pose.tongue).toBe(0)
+  })
+
+  it('pants its jaw with the breath', () => {
+    const w = calm()
+    w.s.pant = 1
+    w.s.happy = 0.9
+    w.s.breath = 1.2
+    const pose = run(w, 1)
+    const jawT = w.s.pant * (0.04 + 0.01 * Math.sin(w.s.breath))
+    expect(pose.jaw).toBeCloseTo(jawT * (1 - Math.exp(-10 * DT)), 6)
+  })
 })
 
 describe('the body', () => {
@@ -961,6 +1127,18 @@ describe('the body', () => {
     },
   )
 
+  it('scrapes its front paws in turn at 3 strokes a second', () => {
+    const legs = (t: number) => stepAt(calm(), t).digLegs.map((leg) => [...leg])
+    expect(legs(0)).toEqual([[...DIG.reach], [...DIG.pull]])
+    const half = legs(1 / 6)
+    expect(half[0]![0]).toBeCloseTo(DIG.pull[0], 9)
+    expect(half[1]![0]).toBeCloseTo(DIG.reach[0], 9)
+    const quarter = legs(1 / 12)
+    for (const j of [0, 1, 2]) {
+      expect(quarter[0]![j]).toBeCloseTo((DIG.reach[j]! + DIG.pull[j]!) / 2, 9)
+    }
+  })
+
   it('wiggles its rump with the wag, less running', () => {
     const { w, pose } = posed((w) => {
       w.input.body = { ...STILL, k: 0.25 }
@@ -971,6 +1149,45 @@ describe('the body', () => {
     expect(pose.pelvis[0]).toBe(0)
     expect(pose.pelvis[1]).toBeCloseTo(-amp * 0.1 * Math.sin(w.s.wag) * 0.75, 9)
     expect(pose.pelvis[2]).toBeCloseTo(Math.sin(w.input.now * 0.5) * 0.012, 9)
+  })
+
+  describe('its tail', () => {
+    const tail = (breed: keyof typeof BREEDS, sleepW = 0) =>
+      posed((w) => {
+        w.input.body = { y: 0, pitch: 0, roll: 0, k: 0.4 }
+        w.input.motion.sit = 0.5
+        w.input.motion.fk = 0.5
+        w.input.motion.sleepW = sleepW
+        w.s.happy = 0.8
+        w.s.wag = 2
+      }, breed)
+
+    it.each([
+      ['dorado', 1],
+      ['shiba', 0.45],
+    ] as const)('a %s tail wags and curls by %f', (breed, curl) => {
+      const { w, pose } = tail(breed)
+      const amp = 0.1 + 0.62 * w.s.happy
+      const wag = w.s.wag
+      expect(pose.tail[0][0]).toBeCloseTo(
+        -0.1 * w.s.happy - 0.3 * 0.4 + 0.5 * (0.5 + 0.8 * 0.5) * curl,
+        9,
+      )
+      expect(pose.tail[0][1]).toBeCloseTo(amp * curl * Math.sin(wag), 9)
+      expect(pose.tail[1][1]).toBeCloseTo(amp * curl * 0.7 * Math.sin(wag - 0.7), 9)
+      expect(pose.tail[2][1]).toBeCloseTo(amp * curl * 0.5 * Math.sin(wag - 1.4), 9)
+      expect(pose.tail[0][2]).toBe(0)
+      expect(pose.tail[1][0]).toBe(0)
+      expect(pose.tail[2][2]).toBe(0)
+    })
+
+    it('wraps round the body asleep, wagging no more', () => {
+      const { pose } = tail('dorado', 1)
+      expect(pose.tail[0][0]).toBeCloseTo(SLEEP.tail[0], 9)
+      expect(pose.tail[0][1]).toBeCloseTo(SLEEP.tail[1], 9)
+      expect(pose.tail[1][1]).toBeCloseTo(SLEEP.tail[2], 9)
+      expect(pose.tail[2][1]).toBeCloseTo(SLEEP.tail[3], 9)
+    })
   })
 })
 
@@ -1002,6 +1219,36 @@ describe('its ears', () => {
     expect(twitch(1.5 * DT, [0.5, 0.5]).twitch).toBe(0)
   })
 
+  it('lifts only the twitching floppy ear', () => {
+    const w = still('dorado')
+    w.s.twitch = 0.125 + DT
+    w.s.twitchSide = 0
+    w.input.body = STILL
+    w.input.motion.bobAcc = 0
+    run(w, 1)
+    expect(w.s.ears[0]!.v).toBeCloseTo(0.08 * 70 * DT, 9)
+    expect(w.s.ears[1]!.v).toBe(0)
+  })
+
+  it('has a floppy ear fall back by its base and tip', () => {
+    const w = still('dorado', (w) => {
+      w.s.perk = 0.5 + 0.8 * DT
+      w.s.earsBack = 0
+      w.s.breath = 1
+      w.s.ears[0]!.ta = 0.4
+    })
+    const pose = run(w, 1)
+    const ear = w.s.ears[0]!
+    const side = w.rig.earSides[0]!
+    expect(pose.ears[0]!.base[0]).toBeCloseTo(
+      -0.5 * 0.06 + Math.sin(w.s.breath) * 0.006 - 0.5 * 0.1,
+      9,
+    )
+    expect(pose.ears[0]!.base[2]).toBeCloseTo(side * ear.a, 9)
+    expect(pose.ears[0]!.tip[0]).toBeCloseTo(-0.5 * 0.15 - Math.abs(ear.ta) * 0.3, 9)
+    expect(pose.ears[0]!.tip[2]).toBeCloseTo(side * ear.ta, 9)
+  })
+
   it('springs a floppy ear to its target, the tip trailing behind', () => {
     const w = still('dorado', (w) => {
       w.s.perk = 0.6 + 0.8 * DT
@@ -1029,5 +1276,108 @@ describe('its ears', () => {
     expect(w.s.ears[0]!.a).toBeCloseTo(0.1 + v * DT, 9)
     expect(w.s.ears[0]!.tv).toBeCloseTo(tv, 9)
     expect(w.s.ears[0]!.ta).toBeCloseTo(0.2 + tv * DT, 9)
+  })
+
+  describe('an erect ear', () => {
+    it('springs to its target, with the head turning', () => {
+      const w = still('shiba', (w) => {
+        w.s.perk = 0.6 + 0.8 * DT
+        w.s.twitch = 0.1 + DT
+        w.s.twitchSide = 0
+        w.s.earsBack = 0.5
+        w.s.lastYawV = 0.7
+        Object.assign(w.s.ears[0]!, { a: 0.1, v: 0.5 })
+      })
+      run(w, 1)
+      const side = w.rig.earSides[0]!
+      const yawAcc = (0 - 0.7) / DT
+      const up = w.s.perk * 0.12 + Math.sin((w.s.twitch / 0.25) * Math.PI) * 0.2 - 0.5 * 0.35
+      const tgt = up + (-0.6 - up) * w.s.earsBack
+      const v = 0.5 + ((tgt - 0.1) * 120 - 0.5 * 11 - side * yawAcc * 0.004) * DT
+      expect(w.s.ears[0]!.v).toBeCloseTo(v, 9)
+      expect(w.s.ears[0]!.a).toBeCloseTo(0.1 + v * DT, 9)
+    })
+
+    it('perks up with the surprise and flattens running', () => {
+      const w = still('shiba', (w) => {
+        w.s.perk = 1 + 0.8 * DT
+        w.s.twitch = 0.125 + DT
+        w.s.twitchSide = 1
+      })
+      const pose = run(w, 1)
+      const up0 = 1 * 0.12 - 0.5 * 0.35,
+        up1 = 1 * 0.12 + 0.2 - 0.5 * 0.35
+      expect(w.s.ears[0]!.v).toBeCloseTo(up0 * 120 * DT, 9)
+      expect(w.s.ears[1]!.v).toBeCloseTo(up1 * 120 * DT, 9)
+      expect(w.s.ears[0]!.a).toBeCloseTo(w.s.ears[0]!.v * DT, 9)
+      expect(pose.ears[0]!.base[2]).toBe(0)
+      expect(pose.ears[0]!.tip).toEqual([0, 0, 0])
+    })
+
+    it('pins itself back when stroked or bathed', () => {
+      const stroked = still('shiba', (w) => {
+        startPet(w.s, 'ears', new THREE.Vector3(), 0)
+        w.input.petting = true
+      })
+      const pose = run(stroked, 1)
+      expect(stroked.s.ears[0]!.v).toBeCloseTo(-0.6 * 120 * DT, 9)
+      expect(pose.ears[0]!.base[2]).toBeCloseTo(stroked.rig.earSides[0]! * 0.18, 9)
+      const bathed = still('shiba', (w) => (w.s.earsBack = 1))
+      run(bathed, 1)
+      const up = -0.5 * 0.35
+      expect(bathed.s.ears[0]!.v).toBeCloseTo((up + (-0.6 - up) * bathed.s.earsBack) * 120 * DT, 9)
+    })
+  })
+})
+
+describe('pickHint', () => {
+  const hint = (
+    prev: HintKey,
+    {
+      task = 'free',
+      holding = false,
+      pose = 'stand',
+      zone = null,
+      scratch = 0,
+      sincePet = 0,
+    }: {
+      task?: FetchTask
+      holding?: boolean
+      pose?: MotionState['pose']
+      zone?: ZoneId | null
+      scratch?: number
+      sincePet?: number
+    },
+  ) => {
+    const fetch = createFetchState(),
+      motion = createMotionState()
+    fetch.task = task
+    fetch.holding = holding
+    motion.pose = pose
+    return pickHint(prev, { fetch, motion, zone, scratch, sincePet })
+  }
+
+  it.each<[string, HintKey, Parameters<typeof hint>[1], HintKey]>([
+    ['waiting for the ball', 'idle', { task: 'wait', pose: 'sit' }, 'wait'],
+    ['asleep', 'idle', { pose: 'sleep', sincePet: 9 }, 'sleep'],
+    ['belly up', 'idle', { pose: 'belly' }, 'belly-up'],
+    ['stroked sitting', 'idle', { pose: 'sit', zone: 'chest' }, 'chest'],
+    ['rolling in the mud', 'idle', { pose: 'roll' }, 'idle'],
+    ['digging in the mud', 'idle', { pose: 'dig' }, 'idle'],
+    ['chasing', 'idle', { task: 'chase' }, 'chase'],
+    ['grabbing', 'idle', { task: 'grab' }, 'chase'],
+    ['pursuing', 'idle', { task: 'pursue' }, 'chase'],
+    ['bringing back', 'idle', { task: 'return' }, 'bringing'],
+    ['presenting the ball in its mouth', 'idle', { task: 'present', holding: true }, 'bringing'],
+    ['having presented it', 'idle', { task: 'present' }, 'done'],
+    ['carrying it about', 'chest', { holding: true }, 'chest'],
+    ['scratching', 'idle', { zone: 'back', scratch: 0.6 }, 'scratch'],
+    ['about to scratch', 'idle', { zone: 'back', scratch: 0.5 }, 'back'],
+    ['scratching, but stroked on its belly', 'idle', { zone: 'belly', scratch: 1 }, 'belly'],
+    ['left alone a while', 'chest', { sincePet: 2.6 }, 'idle'],
+    ['left alone just a while', 'chest', { sincePet: 2.5 }, 'chest'],
+    ['left alone after the ball is done', 'done', { sincePet: 9 }, 'done'],
+  ])('%s: %s', (_, prev, state, expected) => {
+    expect(hint(prev, state)).toBe(expected)
   })
 })
