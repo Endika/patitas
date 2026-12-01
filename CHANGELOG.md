@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.3](https://github.com/Endika/patitas/compare/v0.23.2...v0.23.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** bump glob override to 14 and cross-spawn to 7.1 ([bed1186](https://github.com/Endika/patitas/commit/bed1186919dee2e51a663d6a5f174e8354ce3b31))
+
 ## [0.23.2](https://github.com/Endika/patitas/compare/v0.23.1...v0.23.2) (2026-11-23)
 
 
