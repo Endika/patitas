@@ -48,7 +48,7 @@ function swatch(pal: CoatPalette, name: string): THREE.Color {
   return c
 }
 
-export function coatDorado(i: CoatInput, pal: CoatPalette, out: THREE.Color): void {
+function coatDorado(i: CoatInput, pal: CoatPalette, out: THREE.Color): void {
   const { y, z, tag, sy, n } = i
   let m = 0
   if (tag === 'muzzle') m = 0.55
@@ -63,7 +63,7 @@ export function coatDorado(i: CoatInput, pal: CoatPalette, out: THREE.Color): vo
   out.multiplyScalar(0.9 + 0.2 * n)
 }
 
-export function coatShiba(i: CoatInput, pal: CoatPalette, out: THREE.Color): void {
+function coatShiba(i: CoatInput, pal: CoatPalette, out: THREE.Color): void {
   const { x, y, z, tag, sy, hY, hZ, n } = i
   let m = 0
   if (tag === 'muzzle' || tag === 'cheek') m = 1
@@ -86,7 +86,7 @@ export function coatShiba(i: CoatInput, pal: CoatPalette, out: THREE.Color): voi
   out.multiplyScalar(0.92 + 0.16 * n)
 }
 
-export function coatBeagle(i: CoatInput, pal: CoatPalette, out: THREE.Color): void {
+function coatBeagle(i: CoatInput, pal: CoatPalette, out: THREE.Color): void {
   const { x, y, z, tag, sy, hY, hZ, n } = i
   let w = 0,
     b = 0

@@ -3,7 +3,7 @@ import { clamp, rng } from '@/engine/math'
 import { PLAY, playLocal, type FixedCamera } from './camera'
 import type { Spot } from './furniture'
 
-export type Zone = 'garden' | 'house'
+type Zone = 'garden' | 'house'
 
 /**
  * Where the garden ends and the house begins: a line along the view this far across from the

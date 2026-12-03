@@ -73,7 +73,7 @@ export function smin(a: number, b: number, k: number): number {
   return Math.min(a, b) - h * h * k * 0.25
 }
 
-export function roundCone(p: RoundConePrim, x: number, y: number, z: number): number {
+function roundCone(p: RoundConePrim, x: number, y: number, z: number): number {
   const pax = x - p.ax,
     pay = y - p.ay,
     paz = z - p.az

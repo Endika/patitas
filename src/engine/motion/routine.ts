@@ -412,7 +412,7 @@ const IN_MUD_TURN = 1.1
 const ROLL_CHANCE = 0.5,
   DIG_BOW = 0.35
 /** Seconds it squats. */
-export const RELIEF_TIME = 3
+const RELIEF_TIME = 3
 /** How often it walks to the garden first, when it may squat anywhere. */
 const GARDEN_CHANCE = 0.3
 /** A meal this recent makes a poop likelier. */
@@ -627,7 +627,7 @@ export function followBed(r: RoutineState, body: readonly Vec3[], dx: number, dz
 }
 
 /** How far its own piece may move in a resize before one on its way there chooses again. */
-export const ROUTE_MOVED = 0.05
+const ROUTE_MOVED = 0.05
 
 /**
  * The piece its routine is about: its bowl, the mud, the garden or the scale. Null otherwise: its

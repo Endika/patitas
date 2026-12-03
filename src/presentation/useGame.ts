@@ -17,7 +17,7 @@ import { createWallet, earn, withWalletDefaults, type Deed, type Wallet } from '
 import { enterRoom, leaveRoom, RoomFull, type Room } from '@/domain/room'
 import type { GameStorage } from '@/infrastructure/storage'
 
-export interface GameState {
+interface GameState {
   puppies: Puppy[]
   room: Room
   persistent: boolean

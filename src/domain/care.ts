@@ -35,30 +35,30 @@ export interface Care {
 export type Health = 'Muy bien' | 'Bien' | 'Necesita cuidados'
 export type WeightStatus = 'Un poco flaco' | 'En su peso' | 'Un poco gordito'
 
-export const HUNGER_PER_HOUR = 0.12
-export const CLEANLINESS_LOSS_PER_HOUR = 0.02
-export const ENERGY_REST_PER_HOUR = 0.25
-export const ENERGY_MOVE_LOSS_PER_HOUR = 0.3
-export const HAPPINESS_DRIFT_PER_HOUR = 0.05
+const HUNGER_PER_HOUR = 0.12
+const CLEANLINESS_LOSS_PER_HOUR = 0.02
+const ENERGY_REST_PER_HOUR = 0.25
+const ENERGY_MOVE_LOSS_PER_HOUR = 0.3
+const HAPPINESS_DRIFT_PER_HOUR = 0.05
 /** Left alone, a soaked coat dries in about 10 min. */
 export const WET_LOSS_PER_SECOND = 1 / 600
 /** A brushed coat loses its shine in about a day. */
-export const SHINE_LOSS_PER_HOUR = 1 / 24
+const SHINE_LOSS_PER_HOUR = 1 / 24
 export const MEAL_WEIGHT_KG = 0.02
-export const PLAY_WEIGHT_KG_PER_MINUTE = 0.004
-export const MEAL_HUNGER = 0.7
+const PLAY_WEIGHT_KG_PER_MINUTE = 0.004
+const MEAL_HUNGER = 0.7
 
 export const BLADDER_PER_HOUR = 0.35
-export const BLADDER_PER_MEAL = 0.3
+const BLADDER_PER_MEAL = 0.3
 export const MESS_CAP = 2
-export const MESS_CLEANLINESS = 0.03
-export const MESS_GLOOM_MAX = 0.1
-export const MESS_GLOOM_PER_HOUR = 0.6
+const MESS_CLEANLINESS = 0.03
+const MESS_GLOOM_MAX = 0.1
+const MESS_GLOOM_PER_HOUR = 0.6
 const POOP_CHANCE = 0.35,
   POOP_CHANCE_FED = 0.6
 
-export const CATCH_UP_MAX_HUNGER = 0.85
-export const CATCH_UP_MIN_CLEANLINESS = 0.45
+const CATCH_UP_MAX_HUNGER = 0.85
+const CATCH_UP_MIN_CLEANLINESS = 0.45
 
 const HOUR_MS = 3_600_000
 const WEIGHT_CLAMP_MARGIN = 0.15
@@ -179,7 +179,7 @@ function holdOn(care: Care, now: number, place: PlaceAccident | undefined, rando
 }
 
 /** Of the cleanliness an absence takes, the share that comes back as dirt in the coat. */
-export const ABSENCE_DIRT_SHOWN = 0.5
+const ABSENCE_DIRT_SHOWN = 0.5
 
 /**
  * The care a puppy comes back to the room with: `catchUp`, keeping only ABSENCE_DIRT_SHOWN of the
@@ -236,8 +236,8 @@ export function feed(care: Care, breed: Breed, amount = 1): Care {
 }
 
 /** Premium food: happiness and shine on top of the meal. */
-export const PREMIUM_HAPPY = 0.15,
-  PREMIUM_SHINE = 0.1
+const PREMIUM_HAPPY = 0.15
+export const PREMIUM_SHINE = 0.1
 /** Energy food: energy back. */
 export const ENERGY_FOOD = 0.2
 

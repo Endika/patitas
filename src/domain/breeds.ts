@@ -11,7 +11,7 @@ export interface Persona {
   social: number
 }
 
-export interface BreedShape {
+interface BreedShape {
   leg: number
   body: number
   head: number
