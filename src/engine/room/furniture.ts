@@ -103,7 +103,7 @@ const worldStart = (cam: FixedCamera, p: Place & { heading?: number }): StartPla
   return p.heading === undefined ? { x, z } : { x, z, heading: p.heading }
 }
 
-export { BEDS, BOWL, BOWL_STEP, SCALE, SLOT_APART } from './layout'
+export { BOWL, BOWL_STEP, SCALE, SLOT_APART } from './layout'
 
 /**
  * Places each piece for `cam` (see `layOut`): the beds against the house wall, the bowls on their
@@ -206,20 +206,20 @@ export function nearMud(spots: Spots, x: number, z: number, margin: number): boo
 }
 
 /** The beds, bowls and scale, in the order `Spots.walk` follows. */
-export const pieces = (spots: Spots): Spot[] => [...spots.beds, ...spots.bowls, spots.scale]
+const pieces = (spots: Spots): Spot[] => [...spots.beds, ...spots.bowls, spots.scale]
 
 /**
  * How close two pieces may stand before a puppy no longer walks between them: it aims 0.3 clear
  * of each rim (`DETOUR`) and is 0.17 wide to each side.
  */
-export const WALK_CLEARANCE = 0.3 + 0.17
+const WALK_CLEARANCE = 0.3 + 0.17
 
 /**
  * The pieces as one walks round them, in groups: pieces with less than WALK_CLEARANCE between
  * them, as the bowls on their mat, are one group with no way through, however many join up that
  * way. A puppy walks round a group's whole width.
  */
-export function walkRound(circles: readonly Circle[]): Circle[][] {
+function walkRound(circles: readonly Circle[]): Circle[][] {
   const group = circles.map((_, i) => i)
   const root = (i: number): number => (group[i] === i ? i : (group[i] = root(group[i]!)))
   // Stryker disable next-line EqualityOperator: one past the last has no pair after it

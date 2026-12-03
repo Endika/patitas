@@ -31,8 +31,8 @@ export interface Layout {
  * One bed holds one puppy; side by side, two beds are a little smaller, and a lone one fits a
  * curled dorado. Its long side faces the screen.
  */
-export const BEDS = { alone: { radius: 0.48, depth: 0.39 }, two: { radius: 0.42, depth: 0.34 } },
-  BOWL = { radius: 0.13, depth: 0.13 },
+const BEDS = { alone: { radius: 0.48, depth: 0.39 }, two: { radius: 0.42, depth: 0.34 } }
+export const BOWL = { radius: 0.13, depth: 0.13 },
   SCALE = { radius: 0.2, depth: 0.16 }
 
 /**
@@ -40,7 +40,10 @@ export const BEDS = { alone: { radius: 0.48, depth: 0.39 }, two: { radius: 0.42,
  * scale): two bodies side by side need 0.444 (beagles), and 0.08 more keeps them from shoving.
  */
 export const SLOT_APART = 0.53
-/** Bowls side by side, so the two eating there stand SLOT_APART apart. */
+/**
+ * Bowls side by side, so the two eating there stand SLOT_APART apart.
+ * @alias
+ */
 export const BOWL_STEP = SLOT_APART
 /**
  * How far behind its bowl a puppy eating stands, as the camera sees it: the breeds' muzzles
@@ -57,8 +60,7 @@ const BED_STEP = 2 * BEDS.two.radius + 0.11
 /** How much of a bed's radius may lie over the doorway strip; none of it on the grass. */
 const BED_OVER_STRIP = 0.15
 /** How far a bed may lie over the doorway strip: never past it onto the grass. */
-export const overStrip = (bed: { radius: number }) =>
-  Math.min(BED_OVER_STRIP * bed.radius, 2 * STRIP_HALF)
+const overStrip = (bed: { radius: number }) => Math.min(BED_OVER_STRIP * bed.radius, 2 * STRIP_HALF)
 /** How far a curled sleeper reaches across its bed, ears and all, and towards the camera. */
 const SLEEPER = { reach: 0.45, ahead: 0.3 }
 /**
@@ -82,8 +84,8 @@ const GAP = 0.1,
 const SCALE_FROM_BOWL = 0.47
 
 /** The house side of the doorway strip, and the grass's edge, as sides in the play area. */
-export const HOUSE = SPLIT + STRIP_HALF,
-  GRASS = SPLIT - STRIP_HALF
+const HOUSE = SPLIT + STRIP_HALF
+export const GRASS = SPLIT - STRIP_HALF
 
 /**
  * Whether two ovals of the same facing stand at least `gap` apart, rim to rim, by the oval of their
@@ -91,7 +93,7 @@ export const HOUSE = SPLIT + STRIP_HALF,
  * that are far enough apart; for ovals near round it is all but exact, but a long one may pass a
  * little closer (see `clearOf`).
  */
-export const apart = (a: Oval, b: Oval, gap: number): boolean =>
+const apart = (a: Oval, b: Oval, gap: number): boolean =>
   ((a.side - b.side) / (a.radius + b.radius + gap)) ** 2 +
     ((a.d - b.d) / (a.depth + b.depth + gap)) ** 2 >=
   1
@@ -133,7 +135,7 @@ function fromRim(o: Oval, d: number, side: number): number {
  * Whether two ovals stand at least `gap` apart, rim to rim, however long either is: what `apart`
  * passes is measured from points round `a`'s rim to the nearest of `b`'s.
  */
-export function clearOf(a: Oval, b: Oval, gap: number): boolean {
+function clearOf(a: Oval, b: Oval, gap: number): boolean {
   if (!apart(a, b, gap)) return false
   const reach = Math.max(a.radius, a.depth) + Math.max(b.radius, b.depth)
   // Stryker disable next-line ConditionalExpression,EqualityOperator: only a shortcut: the walk round the rim answers the same for ovals this far apart
@@ -147,7 +149,7 @@ export function clearOf(a: Oval, b: Oval, gap: number): boolean {
   return true
 }
 
-export const range = (from: number, to: number, step: number) => {
+const range = (from: number, to: number, step: number) => {
   const out: number[] = []
   // Stryker disable next-line EqualityOperator: the step is never 0, and a value exactly 1e-9 past the end does not come up
   for (let v = from; step > 0 ? v <= to + 1e-9 : v >= to - 1e-9; v += step) out.push(v)
@@ -155,11 +157,11 @@ export const range = (from: number, to: number, step: number) => {
 }
 
 /** Where a puppy eats from `bowl`, and the body it stands in there. */
-export const eatPlace = (bowl: Place): Place => ({ d: bowl.d + EAT_REACH, side: bowl.side })
+const eatPlace = (bowl: Place): Place => ({ d: bowl.d + EAT_REACH, side: bowl.side })
 const eater = (bowl: Place): Oval => ({ ...eatPlace(bowl), ...EATER })
 
 /** Every place a puppy stands still at in this layout, puppy by puppy, then the scale. */
-export function slotsOf(l: Pick<Layout, 'beds' | 'bowls' | 'scale'>): {
+function slotsOf(l: Pick<Layout, 'beds' | 'bowls' | 'scale'>): {
   own: Place[][]
   scale: Place
 } {
@@ -174,7 +176,7 @@ export function slotsOf(l: Pick<Layout, 'beds' | 'bowls' | 'scale'>): {
  * floor to start on, so it is laid out as for this one. The play area there is at most 0.014
  * narrower, at the back.
  */
-export const LAYOUT_ASPECT = 0.33
+const LAYOUT_ASPECT = 0.33
 
 /** `cam`, or for a screen narrower than LAYOUT_ASPECT the same camera fitted to that. */
 function layoutCamera(cam: FixedCamera): FixedCamera {
@@ -231,7 +233,7 @@ export function layOut(screen: FixedCamera, puppies: 1 | 2, mud: Oval): Layout {
 export const DORADO_BED = 0.27 + 0.05
 
 /** The beds' sizes to try, largest first: two may shrink while a curled dorado still fits. */
-export function bedSizes(puppies: 1 | 2) {
+function bedSizes(puppies: 1 | 2) {
   if (puppies === 1) return [BEDS.alone]
   const sizes = []
   // Stryker disable next-line EqualityOperator: the last radius lands within float noise of DORADO_BED, never exactly 1e-9 short of it
@@ -417,7 +419,7 @@ interface Start extends StartPlace {
 }
 const start = ({ d, side, heading }: Start): StartPlace => ({ d, side, heading })
 
-export const wantedStarts = (puppies: 1 | 2): Place[] =>
+const wantedStarts = (puppies: 1 | 2): Place[] =>
   START_WANT[puppies - 1]!.map(({ d, side }) => ({ d, side }))
 
 const inside = (o: Oval, p: Place, grow: number) =>
@@ -437,7 +439,7 @@ type StartHider = (d: number, side: number, heading: number) => number
  * `puddleHider` for the start grid, each point and heading measured once: it depends on neither
  * the furniture nor the puppies, so a layout shares it between all the furniture it tries.
  */
-export function startHider(cam: FixedCamera, mud: Oval): StartHider {
+function startHider(cam: FixedCamera, mud: Oval): StartHider {
   const hidden = puddleHider(cam, mud),
     rows = Math.round((START_D.to - START_D.from) / START_STEP) + 1,
     shares = new Map<number, Float64Array>()
@@ -622,7 +624,7 @@ export function mudPlace(cam: FixedCamera): Oval {
 }
 
 /** Where a puppy squats in the garden: room for one, and how far its rim keeps from the puddle's. */
-export const POTTY = { radius: 0.2, depth: 0.2 }
+const POTTY = { radius: 0.2, depth: 0.2 }
 const POTTY_FROM_MUD = 0.3
 /** How far into the play area its middle stays, and the depth it would rather be at. */
 const POTTY_IN = 0.1,
@@ -664,7 +666,7 @@ export function pottyPlace(
 }
 
 /** A bowl's mat: how far it reaches across past the middle of its bowls, and along the view. */
-export const MAT = { side: 0.18, depth: 0.15 }
+const MAT = { side: 0.18, depth: 0.15 }
 
 /**
  * The bowls' mats in the play area's terms, as rectangles of half sizes: one under both in a row
