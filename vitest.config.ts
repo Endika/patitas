@@ -9,6 +9,17 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./tests/setup.ts'],
-    coverage: { reporter: ['text', 'html'], exclude: ['**/*.d.ts', 'src/main.tsx'] },
+    coverage: {
+      include: ['src/**/*.{ts,tsx}'],
+      reporter: ['text', 'html'],
+      exclude: ['**/*.d.ts', 'src/main.tsx'],
+      thresholds: {
+        autoUpdate: (value: number) => Math.floor(value),
+        lines: 83,
+        branches: 83,
+        functions: 77,
+        statements: 82,
+      },
+    },
   },
 })
