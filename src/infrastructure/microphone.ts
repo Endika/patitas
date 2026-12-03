@@ -1,7 +1,7 @@
 import { levelOf } from '@/engine/audio/onset'
 
 /** An open microphone: stopping it lets go of it altogether. */
-export interface Microphone {
+interface Microphone {
   stop(): void
 }
 
