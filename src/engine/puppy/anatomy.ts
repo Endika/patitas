@@ -5,18 +5,18 @@ import type { PartTag, Prim, RoundConePrim } from './sdf'
 /** A point or direction in the puppy's rest frame: x to its left, y up, z towards the snout. */
 export type Tuple3 = [number, number, number]
 
-export interface Bone {
+interface Bone {
   name: string
   pos: Tuple3
   parent: string | null
 }
 
-export interface EyeBall {
+interface EyeBall {
   c: Tuple3
   dir: Tuple3
 }
 
-export interface Ear {
+interface Ear {
   nm: string
   s: number
   root: Tuple3
@@ -27,14 +27,14 @@ export interface Ear {
 /** Where a caress lands; `belly` only counts while the puppy lies down. */
 export type ZoneId = 'head' | 'ears' | 'muzzle' | 'chest' | 'back' | 'belly'
 
-export interface Zone {
+interface Zone {
   zone: ZoneId
   b: string
   c: Tuple3
   r: number
 }
 
-export interface MouthInfo {
+interface MouthInfo {
   mY: number
   mStart: number
   mEnd: number
