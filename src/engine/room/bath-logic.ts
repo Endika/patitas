@@ -280,7 +280,7 @@ export function flushCoat(c: Coat, dt: number): boolean {
   return true
 }
 
-export const meanWet: (wet: Float32Array) => number = meanDirt
+const meanWet: (wet: Float32Array) => number = meanDirt
 
 /** The care with the coat's cleanliness and its mean wetness: what is saved of a bath. */
 export const withCoat = (care: Care, coat: Coat): Care => ({
