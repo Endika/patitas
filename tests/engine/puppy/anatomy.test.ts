@@ -29,3 +29,21 @@ describe('anatomy eyes', () => {
     expect(y).toBeGreaterThan(hY)
   })
 })
+
+const round = (_key: string, v: unknown) =>
+  typeof v === 'number' ? Math.round(v * 1e4) / 1e4 + 0 : v
+const line = (v: unknown) => JSON.stringify(v, round)
+
+describe('anatomy layout', () => {
+  it.each(Object.values(BREEDS))('lays out the $id skeleton, solids and landmarks', (breed) => {
+    const { prims, bones, bi, eyeBalls, lidColor: _lid, ...rest } = anatomy(breed)
+    const text = [
+      ...bones.map(line),
+      line(bi),
+      ...prims.map(line),
+      ...eyeBalls.map(line),
+      line(rest),
+    ].join('\n')
+    expect(text).toMatchSnapshot()
+  })
+})

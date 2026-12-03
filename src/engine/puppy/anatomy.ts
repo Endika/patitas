@@ -73,6 +73,11 @@ interface PrimOpts {
 /** How far up the neck, from the shoulders to the head, the collar sits. */
 const COLLAR_AT = 0.4
 
+const SIDES = [
+  { s: 1, side: 'L' },
+  { s: -1, side: 'R' },
+] as const
+
 export function anatomy(breed: Breed): Anatomy {
   const B = breed.shape
   const P: Prim[] = [],
@@ -218,8 +223,8 @@ export function anatomy(breed: Breed): Anatomy {
   })
 
   const ears: Ear[] = []
-  for (const s of [1, -1]) {
-    const nm = s > 0 ? 'earL' : 'earR'
+  for (const { s, side } of SIDES) {
+    const nm = 'ear' + side
     if (B.ear === 'floppy') {
       const root: Tuple3 = [s * 0.11 * hd, hY + 0.115 * hd, hZ - 0.03]
       bone(nm, root, 'head')
@@ -261,9 +266,8 @@ export function anatomy(breed: Breed): Anatomy {
     }
   }
 
-  for (const s of [1, -1]) {
-    const x = s * 0.092 * bd,
-      side = s > 0 ? 'L' : 'R'
+  for (const { s, side } of SIDES) {
+    const x = s * 0.092 * bd
     const Sh: Tuple3 = [x, sy - 0.04, 0.17],
       El: Tuple3 = [x, 0.11 + 0.1 * L, 0.16],
       Wr: Tuple3 = [x, 0.07, 0.19]
@@ -274,9 +278,8 @@ export function anatomy(breed: Breed): Anatomy {
     R(El, Wr, 0.054, 0.05, { b: 'el' + side, tag: 'leg', k: 0.03 })
     E([x, 0.045, 0.225], [0.063, 0.047, 0.078], [0, 0, 0], { b: 'wr' + side, tag: 'paw', k: 0.03 })
   }
-  for (const s of [1, -1]) {
-    const x = s * 0.1 * bd,
-      side = s > 0 ? 'L' : 'R'
+  for (const { s, side } of SIDES) {
+    const x = s * 0.1 * bd
     const Hp: Tuple3 = [x, sy - 0.02, -0.15],
       K: Tuple3 = [x, 0.12 + 0.11 * L, -0.08],
       Hk: Tuple3 = [x, 0.11, -0.19],
