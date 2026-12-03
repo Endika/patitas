@@ -1,11 +1,11 @@
 /** Rising this many dB over the background, a sound counts as a knock, a clap or a call. */
-export const ONSET_RISE = 15
+const ONSET_RISE = 15
 /** Quieter than this, in dBFS, nothing counts however quiet the room. */
-export const ONSET_FLOOR = -50
+const ONSET_FLOOR = -50
 /** Seconds after a knock before another can count. */
-export const ONSET_GAP = 0.25
+const ONSET_GAP = 0.25
 /** Knocks within these seconds that make a call. */
-export const CALL_KNOCKS = 3,
+const CALL_KNOCKS = 3,
   CALL_WINDOW = 4
 
 /** Seconds the background takes to follow the room getting quieter or louder between knocks. */
