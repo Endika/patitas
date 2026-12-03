@@ -1,7 +1,7 @@
 import { BREEDS, type BreedId, type Persona } from './breeds'
 import type { CollarLook } from './shop'
 
-export const MAX_NAME_GRAPHEMES = 20
+const MAX_NAME_GRAPHEMES = 20
 const PERSONA_VARIATION = 0.15
 
 export type Trick = 'sit' | 'lie' | 'belly'
