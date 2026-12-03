@@ -47,7 +47,7 @@ export function createBath(): Bath {
 }
 
 /** What the layer needs of a puppy in the room: its bath, where it can be bathed, the finger. */
-export interface BathShown {
+interface BathShown {
   bath: Bath
   bathZones: readonly { bone: THREE.Object3D; off: Vec3; r: number }[]
   coatTouch: CoatTouch | null

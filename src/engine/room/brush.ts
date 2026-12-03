@@ -26,7 +26,7 @@ export const grainOf = (fur: Pick<FurParams, 'comb' | 'droop'>): THREE.Vector3 =
   new THREE.Vector3(0, -fur.droop, -fur.comb).normalize()
 
 /** What the layer needs of a puppy in the room: its brush and the finger on it. */
-export interface BrushShown {
+interface BrushShown {
   brush: Brush
   coatTouch: CoatTouch | null
 }

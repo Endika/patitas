@@ -118,7 +118,7 @@ import {
 
 export type { PuppyGeometry } from './geometry'
 
-export interface EyeRig {
+interface EyeRig {
   pivot: THREE.Object3D
   ball: THREE.Mesh
   lid: THREE.Mesh
@@ -138,7 +138,7 @@ export interface BathZone extends ZoneRig {
   rest: THREE.Vector3
 }
 
-export interface LegBones {
+interface LegBones {
   up: THREE.Bone
   lo: THREE.Bone
   end: THREE.Bone
@@ -604,8 +604,7 @@ export function restBounds(geometry: THREE.BufferGeometry, group: THREE.Object3D
 }
 
 /** The finger works on the puppy in its bath: scrubbing it, or drying it with the dryer in hand. */
-export const bathWork = (b: Bath): boolean =>
-  b.phase === 'scrub' || (b.phase === 'drying' && b.dryer)
+const bathWork = (b: Bath): boolean => b.phase === 'scrub' || (b.phase === 'drying' && b.dryer)
 
 /** The bath sphere under the ray: legs, tail and belly included. */
 export function hitCoat(
@@ -846,7 +845,7 @@ export interface PuppyTickCtx {
 
 const NOTHING_UNDERFOOT: readonly Underfoot[] = []
 
-export const mouthWorld = (view: PuppyView, out: Vec3): Vec3 =>
+const mouthWorld = (view: PuppyView, out: Vec3): Vec3 =>
   view.bones.jaw!.localToWorld(out.copy(view.mouth))
 
 /** How far from the scale's middle the others keep while one is weighed: a body's room and a step. */
