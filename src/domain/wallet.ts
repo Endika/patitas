@@ -35,7 +35,7 @@ export interface Wallet {
   decor: Decor
 }
 
-export function dayOf(now: number): string {
+function dayOf(now: number): string {
   const d = new Date(now)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`

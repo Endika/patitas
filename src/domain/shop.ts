@@ -16,7 +16,7 @@ export const LOOKS = {
 } as const
 
 export type Slot = keyof typeof LOOKS
-export type Look<S extends Slot> = (typeof LOOKS)[S][number]
+type Look<S extends Slot> = (typeof LOOKS)[S][number]
 
 /** What can be thrown for them: the ball everyone has, or a toy bought. */
 export type ToyId = Look<'toy'>
