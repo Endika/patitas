@@ -401,7 +401,7 @@ function plantBushes(
   let nl = 0,
     nf = 0
   const n = new THREE.Vector3()
-  for (let x = SPLIT - 0.5; x > SPLIT - REACH && nl < lumps.count - 3;) {
+  for (let x = SPLIT - 0.5; x > SPLIT - REACH && nl < lumps.count - 3; ) {
     const parts = 2 + Math.floor(rand() * 2)
     for (let k = 0; k < parts; k++) {
       const big = k === 0

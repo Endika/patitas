@@ -9,7 +9,10 @@ import FullscreenButton, {
 function fakeDocument({
   enabled = true as boolean | null,
   refuse = false,
-}: { enabled?: boolean | null; refuse?: boolean } = {}) {
+}: {
+  enabled?: boolean | null
+  refuse?: boolean
+} = {}) {
   const events = new EventTarget()
   const calls: string[] = []
   const doc: FullscreenDocument & { fullscreenElement: Element | null } = {

@@ -8,7 +8,7 @@ Patitas es un juego para el móvil, instalable como PWA, en el que adoptas cacho
 npm install
 npm run dev          # servidor de desarrollo
 npm run format:check # comprobar el formato
-npm run lint         # eslint, sin avisos permitidos
+npm run lint         # Biome: reglas y formato, sin avisos permitidos
 npm run type:check   # tipos de la app y de los tests
 npm run test:run     # tests
 npm run build        # compilación de producción
