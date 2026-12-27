@@ -402,7 +402,9 @@
   gap: 6px;
   width: max-content;
   max-width: calc(
-    100vw - max(16px, env(safe-area-inset-left, 0px)) - max(16px, env(safe-area-inset-right, 0px))
+    100vw -
+    max(16px, env(safe-area-inset-left, 0px)) -
+    max(16px, env(safe-area-inset-right, 0px))
   );
   padding: 8px;
   border-radius: 20px;
@@ -594,7 +596,9 @@
   max-width: min(
     34ch,
     calc(
-      100vw - max(16px, env(safe-area-inset-left, 0px)) - max(16px, env(safe-area-inset-right, 0px))
+      100vw -
+      max(16px, env(safe-area-inset-left, 0px)) -
+      max(16px, env(safe-area-inset-right, 0px))
     )
   );
   margin: 0;
@@ -688,7 +692,7 @@
  * On a wide screen there is no room above and below the puppies: who is in the room goes to a
  * rail on the left, what to do to a rail on the right, and the canvas takes the middle.
  */
-@media (min-aspect-ratio: 5/4) {
+@media (min-aspect-ratio: 5 / 4) {
   .room {
     --rail: clamp(160px, 20vw, 200px);
     display: grid;

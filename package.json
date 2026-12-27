@@ -8,11 +8,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build && node scripts/check-precache.mjs",
     "preview": "vite preview",
-    "lint": "eslint src tests --max-warnings 0",
+    "lint": "biome check --error-on-warnings .",
     "knip": "knip",
-    "lint:fix": "eslint src tests --fix",
-    "format": "prettier --write src tests",
-    "format:check": "prettier --check src tests",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
     "type:check": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.test.json",
     "test": "vitest",
     "test:run": "vitest run",
@@ -27,9 +27,9 @@
     "three": "0.188.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.12",
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
-    "@eslint/js": "^10.0.1",
     "@resvg/resvg-js": "^2.6.2",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/jest-dom": "^8.0.0",
@@ -41,25 +41,18 @@
     "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.4.0",
     "@vitest/coverage-v8": "^5.1.2",
-    "eslint": "^10.17.0",
-    "eslint-plugin-react-hooks": "^7.1.1",
-    "eslint-plugin-react-refresh": "^0.5.8",
     "fake-indexeddb": "^6.2.9",
-    "globals": "^17.15.1",
     "husky": "^9.1.7",
     "jsdom": "^31.3.0",
     "knip": "^6.58.0",
-    "prettier": "^3.10.3",
     "tailwindcss": "^4.3.0",
-    "typescript": "~6.0.2",
-    "typescript-eslint": "^8.77.0",
+    "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.0.0"
   },
   "description": "Mobile PWA puppy game: adopt, play with and look after puppies",
   "overrides": {
-    "minimatch": "^11.0.1",
     "workbox-build": {
       "glob": "^14.0.6"
     }
