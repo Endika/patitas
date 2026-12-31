@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.4](https://github.com/Endika/patitas/compare/v0.23.3...v0.23.4) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** bump dev dependencies to clear security advisories ([bbd9726](https://github.com/Endika/patitas/commit/bbd97263145397f2e20a8a92f1eb0348481e9605))
+
 ## [0.23.3](https://github.com/Endika/patitas/compare/v0.23.2...v0.23.3) (2026-12-01)
 
 
