@@ -54,7 +54,7 @@
   "description": "Mobile PWA puppy game: adopt, play with and look after puppies",
   "overrides": {
     "workbox-build": {
-      "glob": "^14.0.6"
+      "glob": "^15.0.14"
     }
   }
 }
